@@ -1,0 +1,448 @@
+{
+  "format": "pana-anchors-v1",
+  "pypdf": "6.21.4",
+  "complete": true,
+  "documents": [
+    {
+      "slot": "D01",
+      "sha256": "85f22af6c15d8b109aaf1ce6edd2d8b8f6a84656b6c962d8ddecbbd810a56832",
+      "reviewed": true,
+      "spans": [
+        {
+          "page": 1,
+          "start": 222,
+          "end": 485,
+          "group": 7,
+          "page_sha256": "73beaf2d101f33a2c9b4eedb05e61c80dac5301cd4339c8dbd78ab4006876b34"
+        },
+        {
+          "page": 1,
+          "start": 486,
+          "end": 635,
+          "group": 3,
+          "page_sha256": "73beaf2d101f33a2c9b4eedb05e61c80dac5301cd4339c8dbd78ab4006876b34"
+        },
+        {
+          "page": 1,
+          "start": 636,
+          "end": 791,
+          "group": 4,
+          "page_sha256": "73beaf2d101f33a2c9b4eedb05e61c80dac5301cd4339c8dbd78ab4006876b34"
+        },
+        {
+          "page": 1,
+          "start": 792,
+          "end": 825,
+          "group": 2,
+          "page_sha256": "73beaf2d101f33a2c9b4eedb05e61c80dac5301cd4339c8dbd78ab4006876b34"
+        },
+        {
+          "page": 1,
+          "start": 826,
+          "end": 1049,
+          "group": 5,
+          "page_sha256": "73beaf2d101f33a2c9b4eedb05e61c80dac5301cd4339c8dbd78ab4006876b34"
+        },
+        {
+          "page": 1,
+          "start": 1050,
+          "end": 1219,
+          "group": 6,
+          "page_sha256": "73beaf2d101f33a2c9b4eedb05e61c80dac5301cd4339c8dbd78ab4006876b34"
+        },
+        {
+          "page": 1,
+          "start": 1220,
+          "end": 1342,
+          "group": 1,
+          "page_sha256": "73beaf2d101f33a2c9b4eedb05e61c80dac5301cd4339c8dbd78ab4006876b34"
+        }
+      ]
+    },
+    {
+      "slot": "D02",
+      "sha256": "5978c8cd0ec63798007bed3d656f408234bf73212ee2be5c6acd9fa3188b7a29",
+      "reviewed": true,
+      "spans": [
+        {
+          "page": 1,
+          "start": 301,
+          "end": 406,
+          "group": 8,
+          "page_sha256": "f31e09fe14ef2e5037297f20ae244263f4e8dd0958ff4ff58d31f9d832d66e4c"
+        },
+        {
+          "page": 1,
+          "start": 407,
+          "end": 597,
+          "group": 10,
+          "page_sha256": "f31e09fe14ef2e5037297f20ae244263f4e8dd0958ff4ff58d31f9d832d66e4c"
+        },
+        {
+          "page": 1,
+          "start": 598,
+          "end": 809,
+          "group": 9,
+          "page_sha256": "f31e09fe14ef2e5037297f20ae244263f4e8dd0958ff4ff58d31f9d832d66e4c"
+        }
+      ]
+    },
+    {
+      "slot": "D03",
+      "sha256": "f9f9a11989d6467936ed81e6e403f6c736f13618a200a7177a65cc7e1155f9a1",
+      "reviewed": true,
+      "spans": [
+        {
+          "page": 1,
+          "start": 365,
+          "end": 482,
+          "group": 5,
+          "page_sha256": "1b17c52fad462d481a58531269c18667c6b6963a92fb9204be33b488ac6fb044"
+        },
+        {
+          "page": 1,
+          "start": 483,
+          "end": 504,
+          "group": 2,
+          "page_sha256": "1b17c52fad462d481a58531269c18667c6b6963a92fb9204be33b488ac6fb044"
+        },
+        {
+          "page": 1,
+          "start": 505,
+          "end": 648,
+          "group": 11,
+          "page_sha256": "1b17c52fad462d481a58531269c18667c6b6963a92fb9204be33b488ac6fb044"
+        },
+        {
+          "page": 1,
+          "start": 926,
+          "end": 967,
+          "group": 12,
+          "page_sha256": "1b17c52fad462d481a58531269c18667c6b6963a92fb9204be33b488ac6fb044"
+        }
+      ]
+    },
+    {
+      "slot": "D04",
+      "sha256": "529a44efc34844f3ac50c43b7209775aa7aafc5b97bd076c951ecd39730e2a1c",
+      "reviewed": true,
+      "spans": [
+        {
+          "page": 1,
+          "start": 181,
+          "end": 263,
+          "group": 40,
+          "page_sha256": "989ecd26d40f70bd8d71aec3d54609ddaf4f6558add794d6ed647af6754100a2"
+        },
+        {
+          "page": 1,
+          "start": 489,
+          "end": 644,
+          "group": 41,
+          "page_sha256": "989ecd26d40f70bd8d71aec3d54609ddaf4f6558add794d6ed647af6754100a2"
+        },
+        {
+          "page": 1,
+          "start": 1577,
+          "end": 1771,
+          "group": 42,
+          "page_sha256": "989ecd26d40f70bd8d71aec3d54609ddaf4f6558add794d6ed647af6754100a2"
+        }
+      ]
+    },
+    {
+      "slot": "D05",
+      "sha256": "9658e88965835360dd44dd4fe998d43bb9b901651b8bca3da34504f34eeff436",
+      "reviewed": true,
+      "spans": [
+        {
+          "page": 1,
+          "start": 222,
+          "end": 526,
+          "group": 4,
+          "page_sha256": "92fae903000b2840bb0163d1c441f12ff3b3a99f97260d2e207c6f528ab67b43"
+        },
+        {
+          "page": 1,
+          "start": 527,
+          "end": 548,
+          "group": 2,
+          "page_sha256": "92fae903000b2840bb0163d1c441f12ff3b3a99f97260d2e207c6f528ab67b43"
+        },
+        {
+          "page": 1,
+          "start": 549,
+          "end": 726,
+          "group": 5,
+          "page_sha256": "92fae903000b2840bb0163d1c441f12ff3b3a99f97260d2e207c6f528ab67b43"
+        },
+        {
+          "page": 1,
+          "start": 830,
+          "end": 990,
+          "group": 13,
+          "page_sha256": "92fae903000b2840bb0163d1c441f12ff3b3a99f97260d2e207c6f528ab67b43"
+        },
+        {
+          "page": 1,
+          "start": 991,
+          "end": 1215,
+          "group": 1,
+          "page_sha256": "92fae903000b2840bb0163d1c441f12ff3b3a99f97260d2e207c6f528ab67b43"
+        },
+        {
+          "page": 1,
+          "start": 1166,
+          "end": 1215,
+          "group": 11,
+          "page_sha256": "92fae903000b2840bb0163d1c441f12ff3b3a99f97260d2e207c6f528ab67b43"
+        }
+      ]
+    },
+    {
+      "slot": "D06",
+      "sha256": "813a8d96fa2944d595753a90d669b7d96314721fc93480a3b52876d4a6ec9d68",
+      "reviewed": true,
+      "spans": [
+        {
+          "page": 1,
+          "start": 291,
+          "end": 434,
+          "group": 8,
+          "page_sha256": "96d6dea7c0877259728475ffb158e26b194731d2171ef89a7f8bb5ac6360f1f9"
+        },
+        {
+          "page": 1,
+          "start": 435,
+          "end": 611,
+          "group": 10,
+          "page_sha256": "96d6dea7c0877259728475ffb158e26b194731d2171ef89a7f8bb5ac6360f1f9"
+        },
+        {
+          "page": 1,
+          "start": 612,
+          "end": 872,
+          "group": 9,
+          "page_sha256": "96d6dea7c0877259728475ffb158e26b194731d2171ef89a7f8bb5ac6360f1f9"
+        }
+      ]
+    },
+    {
+      "slot": "D07",
+      "sha256": "887cc83af30011df2c20d9cb87ed25d8b99b73fc0696470db10669d56385c4fe",
+      "reviewed": true,
+      "spans": [
+        {
+          "page": 1,
+          "start": 220,
+          "end": 314,
+          "group": 15,
+          "page_sha256": "6408bd4e8685fe7a16cc8351fdd740f4ec2badbf762df391109f7572bc9c08b7"
+        },
+        {
+          "page": 1,
+          "start": 370,
+          "end": 391,
+          "group": 2,
+          "page_sha256": "6408bd4e8685fe7a16cc8351fdd740f4ec2badbf762df391109f7572bc9c08b7"
+        },
+        {
+          "page": 1,
+          "start": 539,
+          "end": 866,
+          "group": 15,
+          "page_sha256": "6408bd4e8685fe7a16cc8351fdd740f4ec2badbf762df391109f7572bc9c08b7"
+        },
+        {
+          "page": 1,
+          "start": 867,
+          "end": 1097,
+          "group": 17,
+          "page_sha256": "6408bd4e8685fe7a16cc8351fdd740f4ec2badbf762df391109f7572bc9c08b7"
+        },
+        {
+          "page": 1,
+          "start": 1098,
+          "end": 1315,
+          "group": 1,
+          "page_sha256": "6408bd4e8685fe7a16cc8351fdd740f4ec2badbf762df391109f7572bc9c08b7"
+        },
+        {
+          "page": 1,
+          "start": 1316,
+          "end": 1430,
+          "group": 14,
+          "page_sha256": "6408bd4e8685fe7a16cc8351fdd740f4ec2badbf762df391109f7572bc9c08b7"
+        },
+        {
+          "page": 1,
+          "start": 1596,
+          "end": 1652,
+          "group": 16,
+          "page_sha256": "6408bd4e8685fe7a16cc8351fdd740f4ec2badbf762df391109f7572bc9c08b7"
+        }
+      ]
+    },
+    {
+      "slot": "D08",
+      "sha256": "b91eefc1772f6bd9bdb5b4ac6dff5ee20eedc24c61c35b5008ba6ac7ff5cf5e4",
+      "reviewed": true,
+      "spans": [
+        {
+          "page": 1,
+          "start": 414,
+          "end": 520,
+          "group": 7,
+          "page_sha256": "9e5598d2bf96433f5aaa3e2d632775595cf33d4c2a1192e9ddde198c373b8752"
+        },
+        {
+          "page": 1,
+          "start": 815,
+          "end": 869,
+          "group": 18,
+          "page_sha256": "9e5598d2bf96433f5aaa3e2d632775595cf33d4c2a1192e9ddde198c373b8752"
+        },
+        {
+          "page": 1,
+          "start": 1164,
+          "end": 1277,
+          "group": 18,
+          "page_sha256": "9e5598d2bf96433f5aaa3e2d632775595cf33d4c2a1192e9ddde198c373b8752"
+        }
+      ]
+    },
+    {
+      "slot": "D09",
+      "sha256": "2a2af00c01d5cae51da068ea6e266ba7961144ac730dfa0e3da0a73f7e8a41f2",
+      "reviewed": true,
+      "spans": [
+        {
+          "page": 1,
+          "start": 219,
+          "end": 307,
+          "group": 16,
+          "page_sha256": "11f02581c30071f0f1b2a77be76340021c9bc47317e720ef2b234fdcac717850"
+        },
+        {
+          "page": 1,
+          "start": 535,
+          "end": 697,
+          "group": 2,
+          "page_sha256": "11f02581c30071f0f1b2a77be76340021c9bc47317e720ef2b234fdcac717850"
+        },
+        {
+          "page": 1,
+          "start": 929,
+          "end": 1027,
+          "group": 19,
+          "page_sha256": "11f02581c30071f0f1b2a77be76340021c9bc47317e720ef2b234fdcac717850"
+        }
+      ]
+    },
+    {
+      "slot": "D10",
+      "sha256": "01bef81c24c2282f1fd35321681340e62fb0c37e549f6d47de1b4fe90d60a59d",
+      "reviewed": true,
+      "spans": [
+        {
+          "page": 1,
+          "start": 222,
+          "end": 285,
+          "group": 13,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        },
+        {
+          "page": 1,
+          "start": 286,
+          "end": 562,
+          "group": 4,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        },
+        {
+          "page": 1,
+          "start": 563,
+          "end": 584,
+          "group": 2,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        },
+        {
+          "page": 1,
+          "start": 585,
+          "end": 678,
+          "group": 5,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        },
+        {
+          "page": 1,
+          "start": 679,
+          "end": 696,
+          "group": 8,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        },
+        {
+          "page": 1,
+          "start": 697,
+          "end": 732,
+          "group": 9,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        },
+        {
+          "page": 1,
+          "start": 733,
+          "end": 795,
+          "group": 10,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        },
+        {
+          "page": 1,
+          "start": 844,
+          "end": 948,
+          "group": 22,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        },
+        {
+          "page": 1,
+          "start": 949,
+          "end": 1050,
+          "group": 21,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        },
+        {
+          "page": 1,
+          "start": 1051,
+          "end": 1190,
+          "group": 1,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        },
+        {
+          "page": 1,
+          "start": 1068,
+          "end": 1121,
+          "group": 11,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        },
+        {
+          "page": 1,
+          "start": 1191,
+          "end": 1371,
+          "group": 12,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        },
+        {
+          "page": 1,
+          "start": 1372,
+          "end": 1538,
+          "group": 20,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        },
+        {
+          "page": 1,
+          "start": 1490,
+          "end": 1538,
+          "group": 19,
+          "page_sha256": "f2db6ab7067d748feca534010ce0924fb955c67e546862163cb10cb0600b8f7c"
+        }
+      ]
+    }
+  ]
+}

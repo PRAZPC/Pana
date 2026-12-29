@@ -1,0 +1,78 @@
+/* Pana. Import this stylesheet with the fonts directory beside it. */
+@font-face {
+  font-family: 'DM Sans';
+  src: url('./fonts/dm-sans/DMSans_400Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'DM Sans';
+  src: url('./fonts/dm-sans/DMSans_700Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Fraunces';
+  src: url('./fonts/fraunces/Fraunces_400Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  --paper: #f8f7f1;
+  --surface: #fff;
+  --ink: #183d35;
+  --primary: #145b49;
+  --primary-hover: #0c493b;
+  --muted: #50675e;
+  --hairline: #d5dfd7;
+  --input-border: #688478;
+  --mint: #e2f0e7;
+  --uncertain: #faead3;
+  --uncertain-ink: #674323;
+  --mark: #f9e3b6;
+  --focus: #145b49;
+  --body: 'DM Sans', system-ui, sans-serif;
+  --display: 'Fraunces', Georgia, serif;
+  --radius: 1rem;
+  --max-width: 70rem;
+  --space: .5rem;
+  color-scheme: light;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; font: 1.125rem/1.5 var(--body); color: var(--ink); background: var(--paper); }
+h1, h2, h3, p { margin: 0; overflow-wrap: anywhere; }
+h1, h2 { font: 400 clamp(2rem, 4vw, 2.875rem)/1.14 var(--display); letter-spacing: -.03em; }
+h2 { font-size: clamp(1.625rem, 3vw, 2.125rem); }
+input, select, textarea, button { font: inherit; color: inherit; }
+input:not([type=checkbox]):not([type=radio]), select, textarea {
+  min-block-size: 3rem; inline-size: 100%; padding: .625rem .875rem;
+  background: var(--surface); border: 1px solid var(--input-border); border-radius: .75rem;
+}
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+button, .pana-action { min-block-size: 2.75rem; min-inline-size: 2.75rem; cursor: pointer; }
+button:disabled { cursor: default; }
+a { color: var(--primary); text-underline-offset: .18em; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+mark { background: var(--mark); color: var(--ink); }
+.pana-action {
+  display: inline-flex; align-items: center; justify-content: center; gap: .625rem;
+  border: none; border-radius: .75rem; background: var(--primary); color: white;
+  padding: .75rem 1.125rem; font: 700 1rem/1.4 var(--body);
+}
+.pana-action:is(:hover,:focus-visible):enabled { background: var(--primary-hover); }
+.pana-action:disabled { background: var(--muted); }
+.pana-wrap { inline-size: min(var(--max-width), calc(100% - 2rem)); margin-inline: auto; }
+.pana-evidence, .pana-note, .pana-unknown { padding: 1.125rem; border-radius: var(--radius); }
+.pana-evidence { background: var(--surface); border: 1px solid var(--hairline); }
+.pana-note { background: var(--mint); }
+.pana-unknown { background: var(--uncertain); color: var(--uncertain-ink); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition: none !important;
+    animation: none !important; }
+}
+@media print {
+  body { background: white; color: black; }
+  [data-hide-in-print] { display: none !important; }
+  [data-print-question] { break-inside: avoid; }
+}
