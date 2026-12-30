@@ -106,7 +106,27 @@ class Point(BaseModel):
     source: str
 
 
+class Detail(BaseModel):
+    text: str
+    source: str
+
+
 class Answer(BaseModel):
+    outcome: Literal[
+        "supported",
+        "comparison",
+        "partial",
+        "unknown",
+        "decision",
+        "mixed",
+        "history",
+        "clarify",
+        "error",
+    ]
+    topic: str
+    lead: str
+    lead_sources: list[str]
+    details: list[Detail] = Field(default_factory=list)
     partial: bool = False
     explanation: str = ""
     guide: Source | None = None
