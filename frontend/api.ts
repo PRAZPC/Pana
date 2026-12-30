@@ -34,6 +34,7 @@ export type Source = {
   start: number;
   end: number;
   note: number | null;
+  revision?: number | null;
 };
 export type Status = {
   model: string;
@@ -43,6 +44,20 @@ export type Status = {
   appointment: { date: string; source: Source } | null;
 };
 export type Answer = {
+  outcome?:
+    | "supported"
+    | "comparison"
+    | "partial"
+    | "unknown"
+    | "decision"
+    | "mixed"
+    | "history"
+    | "clarify"
+    | "error";
+  topic?: string;
+  lead?: string;
+  lead_sources?: string[];
+  details?: { text: string; source: string }[];
   partial?: boolean;
   explanation?: string;
   guide?: Source | null;

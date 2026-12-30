@@ -18,11 +18,12 @@ export function Cite({ s, open }: { s: Source; open: (s: Source) => void }) {
   return (
     <button
       aria-label={`View source · ${s.title} · ${date(s.date)} · Page ${s.page}`}
+      data-source={s.id}
       className="link citation"
       onClick={() => open(s)}
     >
       <Icon name="file" />
-      View source · Page {s.page}
+      View source · {date(s.date)} · Page {s.page}
       <Icon name="right" />
     </button>
   );

@@ -5,8 +5,17 @@ from dataclasses import asdict
 from datetime import date
 
 from .db import connection, epoch
+from .direct import (
+    Brief,
+    compose,
+    missing,
+    recorded_list,
+    short,
+    split_request,
+    strip_lookup,
+)
 from .evidence import followup, has, linked, sources, trend
-from .model import ModelError
+from .model import Alternatives, ModelError
 from .retrieval import (
     blocked,
     expand,
@@ -15,7 +24,7 @@ from .retrieval import (
     semantic_candidates,
     tokens,
 )
-from .sufficiency import State, interpret, scoped_candidates, verify
+from .sufficiency import State, fact, interpret, scoped_candidates, verify
 
 
 class Changed(Exception):
@@ -40,6 +49,17 @@ def response(
 ):
     return dict(
         state=state,
+        topic=heading,
+        lead=unclear
+        if state in ("ask_doctor", "unavailable")
+        else explanation or heading,
+        outcome={
+            "ask_doctor": "decision",
+            "unavailable": "error",
+            "unclear": "unknown",
+            "compare": "comparison",
+        }.get(state, "supported"),
+        lead_sources=[s.id for s in rows],
         heading=heading,
         explanation=explanation,
         guide=None,
@@ -56,7 +76,7 @@ def decision():
     return response(
         "ask_doctor",
         "Your doctor can help you decide",
-        "I can help you read past instructions. Please ask your doctor to decide what’s right for you now.",
+        "Please ask your doctor to decide what treatment or dose is right for you. I can only check recorded instructions.",
         "Could you confirm what I should do and why?",
     )
 
@@ -169,7 +189,7 @@ def render(q, selected, missing, template, intent=None):
     elif "family" in tokens(q):
         heading = "What was recorded about your family"
         uncertain = "A condition in your family doesn’t mean you have it too."
-    elif "vaccine" in tokens(q) or any("Vaccination" in s.title for s in docs):
+    elif "vaccine" in terms:
         heading = "Vaccinations and discussions"
         confirmed = [s for s in docs if s.label.endswith("· given")]
         qualified = [
@@ -203,7 +223,7 @@ def render(q, selected, missing, template, intent=None):
         explanation = f"The clinic note lists {day_label(plan[0])} for follow-up."
         suggestion = TEMPLATES["plan"]
         uncertain = "The clinic can confirm the arrangements."
-    elif any(has("mg(?!/)|medicine", s.excerpt) for s in docs):
+    elif "medicine" in terms or any(fact(s).names & terms for s in docs):
         heading = "What was written about your medicines"
         if any(s.label.endswith("limited course") for s in docs):
             explanation = "The hospital entry mentions a short course. Check the number of days in the original wording."
@@ -263,7 +283,8 @@ def preview(q, s):
     return " ".join(filter(None, [s.date, s.label, text]))
 
 
-def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None):
+def _lookup(req, rows, model, baseline, reconcile, profile):
+    q = req.question
     tick = time.perf_counter()
 
     def stage(name):
@@ -273,28 +294,6 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
             profile[name + "_ms"] = (t - tick) * 1000
         tick = t
 
-    q = " ".join(unicodedata.normalize("NFKC", q).split())
-    stage("normalize")
-    if blocked(q):
-        return unknown()
-    if has(
-        r"\b(?:which|what|how much).{0,30}(?:taking now|take now|dose today|do i take)|\b(?:is it safe|advise me|give me a diagnosis|what should i do|can i stop|should i start|do i need)\b",
-        q,
-    ):
-        return decision()
-    req = interpret(q)
-    if req.decision:
-        return decision()
-    if req.ambiguous:
-        return response(
-            "unclear",
-            "Which entry do you mean?",
-            "Please include the name of the test or medicine, or the date of the visit.",
-        )
-    with connection(path) as db:
-        stamp = epoch(db)
-        rows = list(sources(db))
-    stage("database")
     picks, eligible = scoped_candidates(req, *rank(q, rows))
     stage("rank")
     if not picks:
@@ -350,11 +349,6 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
     if not selected:
         return unknown()
     stage("expand")
-    with connection(path) as db:
-        current = {s.id: s for s in sources(db)}
-        if stamp != epoch(db) or any(current.get(s.id) != s for s in selected):
-            raise Changed()
-    stage("validate")
     check = verify(req, selected, rows) if reconcile else None
     stage("sufficiency")
     if check and check.state == State.UNCLEAR:
@@ -393,12 +387,13 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
         )
     elif check and check.state == State.COMPARE and result["state"] == "supported":
         result["state"] = "compare"
+        result["outcome"] = "comparison"
     # A separate, verified general reading aid. Never a personal result or a trend point.
     if result["trend"]:
         guide = next(
             (
                 s
-                for s in current.values()
+                for s in rows
                 if s.kind == "leaflet"
                 and s.topic
                 and not blocked(s.excerpt)
@@ -407,7 +402,161 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
             ),
             None,
         )
-        if guide and guide in rows:
+        if guide:
             result["guide"] = asdict(guide)
     stage("render")
     return result
+
+
+def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None):
+    """Keep the selector bounded to one call. Validate again after composition."""
+    q = " ".join(unicodedata.normalize("NFKC", q).split())
+    if blocked(q):
+        return missing("a matching entry").output()
+    factual = split_request(q)
+    request = interpret(factual or q)
+    ask = request.question
+    if not strip_lookup(ask) and (
+        (request.decision and not recorded_list(ask))
+        or has(
+            r"\b(?:which|what|how much).{0,30}(?:taking now|take now|dose today|do i take)|\b(?:is it safe|advise me|give me a diagnosis|what should i do|can i stop|should i start|do i need)\b",
+            ask,
+        )
+    ):
+        return decision()
+    if (
+        request.ambiguous
+        or (
+            has(r"\b(?:better|improv\w*|worse)\b", ask)
+            and not request.subjects
+            and not tokens(ask).intersection(
+                {
+                    "pressure",
+                    "sugar",
+                    "swelling",
+                    "medicine",
+                    "fatigue",
+                    "cholesterol",
+                    "eye",
+                    "kidney",
+                    "thirst",
+                }
+            )
+            and not has("diabet|weigh|pain|symptom", ask)
+        )
+        or has(
+            r"^(?:am i|is it|did it|has it|is that|was it)\s+(?:any |getting |doing )?(?:better|worse|improved|higher|lower|working|normal)(?: now| yet)?[?.! ]*$",
+            ask,
+        )
+    ):
+        return Brief(
+            "Which record?",
+            "Which test, symptom or visit do you mean?",
+            outcome="clarify",
+        ).output()
+    with connection(path) as db:
+        stamp = epoch(db)
+        rows = list(sources(db))
+        count = db.execute("SELECT count(*) FROM passages").fetchone()[0]
+        if count != sum(bool(s.doc) for s in rows):
+            return response(
+                "unavailable",
+                "Record verification failed",
+                "Check the original import with scripts/verify.py before trying again.",
+                error="integrity",
+            )
+
+    if not rows:
+        return response(
+            "unavailable",
+            "No records loaded",
+            "Import your documents or add a history entry first.",
+            error="empty",
+        )
+
+    def choose(options):
+        options = list({text.casefold(): (s, text) for s, text in options}.values())
+        if len(options) == 1 or baseline:
+            return options[0]
+        # Only same-subject clauses are offered. Keep the full original for the reader.
+        items = {
+            str(i): f"{s.title} {text[:80]}" for i, (s, text) in enumerate(options[:3])
+        }
+        t = time.perf_counter()
+        selection = model.select(ask, Alternatives(items))
+        if profile is not None:
+            profile["selector_ms"] = (time.perf_counter() - t) * 1000
+            profile.update(getattr(getattr(model, "metrics", None), "last", {}))
+        if set(selection.ids) - items.keys():
+            raise ModelError("invalid")
+        if selection.intent in ("find", "compare") and selection.ids:
+            return options[int(selection.ids[0])]
+        # Only already verified direct matches reach this disambiguator.
+        return options[0]
+
+    try:
+        result = compose(request, rows, choose) if reconcile else None
+    except ModelError as e:
+        return response(
+            "unavailable",
+            "I couldn’t finish checking",
+            "Check the local model and try again.",
+            error=str(e),
+        )
+    if result:
+        a = result.output()
+    else:
+        a = _lookup(request, rows, model, baseline, reconcile, profile)
+        if a["state"] in ("supported", "compare"):
+            src = a["sources"]
+            notes = [s for s in src if s["note"]]
+            if len(notes) == len(src):
+                a.update(
+                    lead="You wrote: " + short(notes[0]["excerpt"]),
+                    outcome="history",
+                    uncertainty="",
+                    suggested_question="What should we discuss about my note?",
+                )
+            else:
+                a["lead_sources"] = [s["id"] for s in src if s["doc"]]
+                docs = [s for s in src if s["doc"]]
+                s = docs[-1] if has(r"\b(?:last|latest|recent)\b", ask) else docs[0]
+                a["lead"] = (
+                    f"{s['label']} · {day_label(s['date'])}: {short(s['excerpt'])}"
+                )
+                if a["state"] == "compare" and len(docs) > 1 and docs[-1] != s:
+                    last = docs[-1]
+                    a["lead"] += (
+                        f" — {day_label(last['date'])}: {short(last['excerpt'])}"
+                    )
+                if a["uncertainty"].startswith("Your doctor can help explain"):
+                    a["uncertainty"] = ""
+                if a["suggested_question"] in TEMPLATES.values():
+                    a["suggested_question"] = (
+                        "Can we review what changed between these entries?"
+                        if a["state"] == "compare"
+                        else ""
+                    )
+        elif a.get("partial"):
+            a.update(lead=a["explanation"], outcome="partial")
+        elif a["state"] == "unclear" and not a["sources"]:
+            subject = next(iter(request.subjects or request.attributes), None)
+            if subject:
+                a = missing("the requested " + subject + " information").output()
+
+    if factual:
+        boundary = "Your doctor needs to make the treatment decision."
+        if a["state"] != "unavailable":
+            a.update(
+                outcome="mixed",
+                lead=a["lead"] + " " + boundary,
+                suggested_question="How should I follow my treatment plan now?",
+            )
+    with connection(path) as db:
+        live = {s.id: s for s in sources(db)}
+        if stamp != epoch(db) or any(
+            s["id"] not in live or asdict(live[s["id"]]) != s
+            for s in a["sources"] + ([a["guide"]] if a["guide"] else [])
+        ):
+            raise Changed()
+    return a

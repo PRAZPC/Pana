@@ -641,3 +641,45 @@ button.danger:hover:enabled {
     top: 16px;
   }
 }
+
+.question {
+  scroll-margin-top: 1rem;
+  margin-bottom: 1rem;
+}
+.result .lead {
+  font-size: 1.17rem;
+  font-weight: 600;
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+.answers-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  margin: 0.45rem 0;
+}
+.answer-detail {
+  padding-inline-start: 1.15rem;
+  overflow-wrap: anywhere;
+}
+.answer-detail li {
+  margin-block: 0.6rem;
+}
+.answer-detail .citation {
+  display: flex;
+}
+.result section {
+  min-width: 0;
+}
+@media (max-width: 680px) {
+  .question {
+    font-size: 1.55rem;
+  }
+  .result h2 {
+    font-size: 1rem;
+    margin-bottom: 0.25rem;
+  }
+  .result .lead {
+    font-size: 1.12rem;
+  }
+}

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import { type Answer, type Source, type Status, date } from "./api";
 import { Cite, Icon } from "./shared";
 import tea from "./assets/teacup.svg";
@@ -158,10 +159,12 @@ function DocumentEntry({
   s,
   open,
   continuation,
+  inline,
 }: {
   s: Source;
   open: (s: Source) => void;
   continuation: boolean;
+  inline: boolean;
 }) {
   const label: Record<string, string> = {
     "Hospital · limited course": "Hospital · medicine for a limited time",
@@ -194,7 +197,7 @@ function DocumentEntry({
       ) : (
         quote
       )}
-      <Cite s={s} open={open} />
+      {!inline && <Cite s={s} open={open} />}
     </article>
   );
 }
@@ -226,7 +229,33 @@ export function Result({
   visit: () => void;
   review: boolean;
 }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  const [adding, setAdding] = useState(false);
+  useLayoutEffect(() => {
+    const h = title.current;
+    if (!h || document.querySelector("dialog[open]")) return;
+    if (
+      document.activeElement === document.body ||
+      document.activeElement?.id === "ask"
+    ) {
+      h.focus({ preventScroll: true });
+      h.scrollIntoView?.({ block: "start" });
+    }
+  }, [answer]);
   const records = answer.sources.filter((s) => s.doc);
+  const inline = new Set(answer.lead_sources);
+  const lead = answer.lead || answer.explanation;
+  const notice = answer.uncertainty !== lead && answer.uncertainty;
+  const noteLink = (s: Source) => (
+    <button
+      type="button"
+      className="link citation"
+      data-source={s.id}
+      onClick={() => edit(s.note!)}
+    >
+      View my note · {s.title}
+    </button>
+  );
   const guidance =
     answer.state === "ask_doctor"
       ? "What I can check"
@@ -245,15 +274,48 @@ export function Result({
       <button onClick={another}>
         <Icon name="back" /> Ask another question
       </button>
-      <h1 className="question">{q}</h1>
+      <h1 className="question" ref={title} tabIndex={-1}>
+        {q}
+      </h1>
       <div className="grid result">
         <section>
           <h2 role="status">{answer.heading}</h2>
-          {answer.explanation && <p className="lead">{answer.explanation}</p>}
-          <div className="pana-unknown limit">
-            <strong>{guidance}</strong>
-            <p>{answer.uncertainty}</p>
-          </div>
+          {lead && <p className="lead">{lead}</p>}
+          {inline.size > 0 && (
+            <div className="answers-links">
+              {answer.sources
+                .filter((s) => inline.has(s.id))
+                .map((s) => (
+                  <div key={s.id}>
+                    {s.note ? noteLink(s) : <Cite s={s} open={open} />}
+                  </div>
+                ))}
+            </div>
+          )}
+          {answer.details?.length ? (
+            <ul className="answer-detail">
+              {answer.details.map((item, i) => {
+                const source = answer.sources.find((s) => s.id === item.source);
+                return (
+                  <li key={i}>
+                    <span>{item.text}</span>
+                    {source &&
+                      (source.note ? (
+                        noteLink(source)
+                      ) : (
+                        <Cite s={source} open={open} />
+                      ))}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+          {notice && (
+            <div className="pana-unknown limit">
+              <strong>{guidance}</strong>
+              <p>{notice}</p>
+            </div>
+          )}
           {values.length > 1 && (
             <figure className="pana-evidence">
               <figcaption>
@@ -315,6 +377,10 @@ export function Result({
               {records.map((s, i) => (
                 <DocumentEntry
                   key={s.id}
+                  inline={
+                    inline.has(s.id) ||
+                    !!answer.details?.some((d) => d.source === s.id)
+                  }
                   s={s}
                   open={open}
                   continuation={
@@ -344,51 +410,60 @@ export function Result({
             ))}
         </section>
         <aside className="stack">
-          {answer.state !== "unavailable" && (
-            <form
-              className="stack pana-evidence"
-              onSubmit={(e) => {
-                e.preventDefault();
-                save();
-              }}
-            >
-              <label htmlFor="suggest">A question for your doctor</label>
-              <small>
-                {saved
-                  ? "Saved. Further edits here update the same question."
-                  : review
-                    ? "Your saved wording is here. Check the sources before updating."
-                    : "Edit this in your own words."}
-              </small>
-              <textarea
-                id="suggest"
-                readOnly={review && !answer.sources.length}
-                rows={3}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                required
-                maxLength={1000}
-              />
-              {review && !answer.sources.length ? (
-                <p role="status">
-                  I couldn’t find sources to review. Your saved question is
-                  unchanged.
-                </p>
-              ) : saved ? (
-                <button type="button" onClick={visit}>
-                  Saved · View visit list <Icon name="arrow" />
-                </button>
-              ) : (
-                <button
-                  disabled={saving || !draft.trim()}
-                  className="pana-action"
-                >
-                  {review ? "Update reviewed question" : "Save for my visit"}{" "}
-                  <Icon name="list" />
-                </button>
-              )}
-            </form>
-          )}
+          {answer.state !== "unavailable" &&
+            (!answer.suggested_question && !review && !saved && !adding ? (
+              <button
+                type="button"
+                className="link"
+                onClick={() => setAdding(true)}
+              >
+                Add a question for my visit
+              </button>
+            ) : (
+              <form
+                className="stack pana-evidence"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  save();
+                }}
+              >
+                <label htmlFor="suggest">A question for your doctor</label>
+                <small>
+                  {saved
+                    ? "Saved. Further edits here update the same question."
+                    : review
+                      ? "Your saved wording is here. Check the sources before updating."
+                      : "Edit this in your own words."}
+                </small>
+                <textarea
+                  id="suggest"
+                  readOnly={review && !answer.sources.length}
+                  rows={3}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  required
+                  maxLength={1000}
+                />
+                {review && !answer.sources.length ? (
+                  <p role="status">
+                    I couldn’t find sources to review. Your saved question is
+                    unchanged.
+                  </p>
+                ) : saved ? (
+                  <button type="button" onClick={visit}>
+                    Saved · View visit list <Icon name="arrow" />
+                  </button>
+                ) : (
+                  <button
+                    disabled={saving || !draft.trim()}
+                    className="pana-action"
+                  >
+                    {review ? "Update reviewed question" : "Save for my visit"}{" "}
+                    <Icon name="list" />
+                  </button>
+                )}
+              </form>
+            ))}
         </aside>
       </div>
     </>

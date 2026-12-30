@@ -96,6 +96,18 @@ def sources(db):
             )
             if header:
                 context = display(header[-1].group())
+        if "Hospital" in r["title"] and has(r"admission|discharge", s):
+            # A discharge summary can contain readings from two distinct days.
+            header = re.search(
+                r"(?:admission|admitted)(?: date| on)?\s*[:·-]?\s*"
+                + ISO
+                + r".{0,90}?discharge(?: date| on)?\s*[:·-]?\s*"
+                + ISO,
+                t,
+                re.I,
+            )
+            if header:
+                context = display(header[0])
         yield Source(
             r["id"],
             r["kind"],

@@ -335,3 +335,26 @@ test("editing a saved suggestion updates the same question at its latest revisio
     ["PATCH", "questions/2", 2],
   ]);
 });
+test("the direct answer precedes evidence with no warning on a simple lookup", async () => {
+  await setup(async () =>
+    Response.json({
+      ...answer,
+      heading: "Order colour",
+      lead: "The newer order is blue.",
+      lead_sources: ["s1"],
+      uncertainty: "",
+      suggested_question: "",
+    }),
+  );
+  click("What changed in the paper colour?");
+  const lead = await screen.findByText("The newer order is blue.");
+  const cite = screen.getAllByRole("button", { name: /View source/ })[0];
+  expect(cite.getAttribute("data-source")).toBe("s1");
+  expect(
+    lead.compareDocumentPosition(cite) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(screen.queryByText("What’s still unclear")).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  click("Add a question for my visit");
+  expect(screen.getByLabelText("A question for your doctor")).toBeTruthy();
+});
