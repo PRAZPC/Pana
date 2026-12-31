@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def worker(pipeline):
     sys.path.insert(0, str(ROOT))
     import backend
-    from backend.model import Model
+    from backend.model import Alternatives, Draft, EvidenceSet, Model
 
     if pipeline:
         # Only the transport is shared. Use the chosen snapshot's pipeline.
@@ -28,11 +28,15 @@ def worker(pipeline):
     from backend.answers import answer
     from backend.db import connection
     from backend.evidence import sources
+
+    if not pipeline:
+        from backend.page_index import live_sources as sources
     from backend.schema import Note
     from backend.store import note
 
     class Recorder(Model):
         def select(self, q, items):
+            self.replayable = not isinstance(items, (Alternatives, EvidenceSet))
             self.candidates = len(items)
             self.selection = super().select(q, items)
             return self.selection
@@ -115,7 +119,7 @@ def worker(pipeline):
                     )
                 bad += sum(t["source"] not in ids for t in a["trend"])
                 raw = None
-                if m and m.selection:
+                if m and m.selection and m.replayable:
                     # No second inference. Replay the same IDs through the unexpanded path.
                     class Replay:
                         def select(self, q, items):
@@ -131,7 +135,13 @@ def worker(pipeline):
                         state=a["state"],
                         refs=refs_of(refs),
                         raw=refs_of(raw or []),
-                        intent=m.selection.intent if m and m.selection else None,
+                        intent=(
+                            m.selection.status
+                            if isinstance(m.selection, Draft)
+                            else m.selection.intent
+                        )
+                        if m and m.selection
+                        else None,
                         invalid=bad,
                         error=a["error"],
                         seconds=round(elapsed, 5),

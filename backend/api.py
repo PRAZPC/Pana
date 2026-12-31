@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import schema as t
 from . import store
-from .answers import Changed, answer
+from .answers import Changed, answer, response
 from .db import CASE, connection, epoch
 from .evidence import display, followup, sources
 from .ingest import normalize, sha
@@ -238,6 +238,13 @@ def create_app(path=None, model=None, demo=False, port=8000):
     async def ask(data: t.Ask, request: Request) -> t.Answer:
         start = perf_counter()
         try:
+            if isinstance(model, Model) and model.status() != "ready":
+                return response(
+                    "unavailable",
+                    "Local AI is unavailable",
+                    "Check that the local model has started, then try again.",
+                    error="unavailable",
+                )
             selector = model
             if isinstance(model, Model) and hasattr(app.state, "client"):
                 selector = RequestSelector(model, request, app.state.client)

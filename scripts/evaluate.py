@@ -19,8 +19,8 @@ def worker():
 
     from backend.answers import answer
     from backend.db import connection
-    from backend.evidence import sources
-    from backend.model import Model, ModelError
+    from backend.model import Alternatives, EvidenceSet, Model, ModelError
+    from backend.page_index import live_sources as sources
 
     start = time.perf_counter()
     m = Model()
@@ -45,9 +45,13 @@ def worker():
             class Capture:
                 metrics = m.metrics
                 saved = None
+                replayable = False
 
                 def select(self, q, items):
                     if self.saved is None:
+                        self.replayable = not isinstance(
+                            items, (Alternatives, EvidenceSet)
+                        )
                         try:
                             self.saved = m.select(q, items)
                         except ModelError as exc:
@@ -59,6 +63,10 @@ def worker():
             selector = Capture()
             profile = {}
             for baseline, reconcile in ((True, True), (False, True), (False, False)):
+                if not reconcile and not selector.replayable:
+                    # A draft or a rank within another candidate set cannot be
+                    # replayed as an ordinary selector. Never issue a second call.
+                    continue
                 t = time.perf_counter()
                 a = answer(
                     question,

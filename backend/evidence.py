@@ -38,6 +38,10 @@ class Source:
     revision: int | None = None
     note: int | None = None
     context: str = ""
+    section: str = ""
+    columns: tuple[str, ...] = ()
+    cells: tuple[str, ...] = ()
+    is_heading: bool = False
 
 
 def label(title, s):

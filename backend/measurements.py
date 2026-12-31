@@ -17,6 +17,16 @@ def day(value):
     return f"{d.day} {month_name[d.month]} {d.year}"
 
 
+def hospital_boundary(q):
+    """A stay can be the boundary of a different event, not its location."""
+    return has(
+        r"\b(?:before|prior to|after|since)\s+"
+        r"(?:(?:my|the|that|being|i was|i left|leaving|going to|i went to|i got to|i was taken to)\s+)*"
+        r"(?:hospital|admission|admitted|discharge[d]?)\b",
+        q,
+    )
+
+
 def period(req, rows):
     """Use the event, not a comparison column or a planned future date."""
     q = req.question
@@ -48,12 +58,13 @@ def period(req, rows):
                 start = end = start + f"-{int(n[1] or n[2]):02d}"
     if not start and req.years:
         start, end = min(req.years), max(req.years)
-    if has(r"before|prior to|after|since", q) and has("hospital|admission|admitted", q):
+    # Restrict dates only if the relation is to the hospital event itself.
+    if hospital_boundary(q):
         visits = [
             s.date
             for s in rows
             if s.date
-            and "Hospital" in s.title
+            and has(r"\b(?:hospital|inpatient)\b", s.title)
             and (not months or int(s.date[5:7]) in months)
         ]
         if visits:
@@ -272,7 +283,15 @@ def observations(req, rows, subject, comparison):
     series.sort(key=lambda p: (p.date, p.source.start))
     # Prefer a measured visit over a prescription repeating the same value.
     visits = [p for p in series if p.source.title == VISIT]
-    if visits and subject in ("Weight", "Blood pressure"):
+    if (
+        visits
+        and subject in ("Weight", "Blood pressure")
+        and not (
+            comparison
+            and (req.months or req.years)
+            and len({p.date for p in series}) > 1
+        )
+    ):
         series = [
             p for p in series if p.source.title == VISIT or "Hospital" in p.source.title
         ]
@@ -315,7 +334,7 @@ def describe(series, subject):
     if "/" not in b.value:
         diff = Decimal(b.value) - Decimal(a.value)
         if not diff:
-            return lead + " The first and last readings were the same."
+            return f"Your {subject.lower() if subject.istitle() else subject} stayed the same at {a.text} on {first} and {last}."
         if subject == "Weight":
             return f"Your recorded weight {'fell' if diff < 0 else 'rose'} by {abs(diff)} {a.unit}, from {a.text} on {first} to {b.text} on {last}."
         unit = "percentage points" if a.unit == "%" else a.unit
