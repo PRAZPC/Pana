@@ -1,6 +1,6 @@
 from fastapi import HTTPException
 
-from .evidence import sources
+from .page_index import live_sources
 
 
 def required(row):
@@ -59,7 +59,7 @@ def note(db, data, uid=None, delete=False):
 
 
 def questions(db):
-    live = {s.id for s in sources(db)}
+    live = {s.id for s in live_sources(db)}
     result = []
     links_by_question = {}
     for qid, source_id in db.execute(
@@ -88,7 +88,7 @@ def question(db, data, uid=None):
             )
         )
     if data.links is not None:
-        if set(data.links) - {s.id for s in sources(db)}:
+        if set(data.links) - {s.id for s in live_sources(db)}:
             conflict()
         db.execute("DELETE FROM links WHERE question=?", (uid,))
         db.executemany(

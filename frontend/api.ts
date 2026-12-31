@@ -29,6 +29,9 @@ export type Source = {
   label: string;
   excerpt: string;
   context: string;
+  section?: string;
+  columns?: string[];
+  cells?: string[];
   doc: string | null;
   page: number;
   start: number;

@@ -358,3 +358,72 @@ test("the direct answer precedes evidence with no warning on a simple lookup", a
   click("Add a question for my visit");
   expect(screen.getByLabelText("A question for your doctor")).toBeTruthy();
 });
+
+test("a single answer has one link, expandable evidence and a fresh question field", async () => {
+  const log = await setup(async () =>
+    Response.json({
+      ...answer,
+      state: "supported",
+      lead: "The fabric was linen.",
+      outcome: "supported",
+      sources: [sources[0]],
+      lead_sources: [sources[0].id],
+      details: [{ text: "A sample was included.", source: sources[0].id }],
+      suggested_question: "",
+      uncertainty: "",
+    }),
+  );
+  click("What changed in the paper colour?");
+  await screen.findByText("The fabric was linen.");
+  expect(document.querySelector(".timeline")).toBeNull();
+  expect(screen.getAllByRole("button", { name: /View source/ })).toHaveLength(
+    1,
+  );
+  expect(
+    screen.getByText("Read the full wording").closest("details")!.open,
+  ).toBe(false);
+  const field = screen.getByRole("searchbox");
+  fireEvent.change(field, { target: { value: "Was there a sample?" } });
+  click("Ask my records");
+  await screen.findByText("Was there a sample?");
+  expect(log.filter((x) => x.path === "ask")).toHaveLength(2);
+});
+
+test("one page groups its passages and keeps another document on that day distinct", async () => {
+  const first = { ...sources[0], section: "Reason for visit" };
+  const next = {
+    ...first,
+    id: "s2",
+    excerpt: "Store flat.",
+    section: "Handling",
+  };
+  const separate = { ...sources[1], date: first.date };
+  await setup(async () =>
+    Response.json({
+      ...answer,
+      lead: "The first sheet was ivory.",
+      lead_sources: [first.id, next.id, separate.id],
+      sources: [first, next, separate],
+    }),
+  );
+  click("What changed in the paper colour?");
+  await screen.findByText("The first sheet was ivory.");
+  const group = screen.getByRole("group", { name: /March order/ });
+  expect(
+    within(group).getAllByRole("button", { name: /Passage/ }),
+  ).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: /View source/ })).toHaveLength(
+    3,
+  );
+  const control = screen.getByText("View evidence");
+  expect(control.closest("details")!.open).toBe(false);
+  fireEvent.click(control);
+  expect(control.closest("details")!.open).toBe(true);
+  expect(screen.getByText("Reason for visit")).toBeTruthy();
+  expect(screen.getByText("Handling")).toBeTruthy();
+  expect(
+    within(group)
+      .getByRole("button", { name: /Passage 2 of 2/ })
+      .getAttribute("data-source"),
+  ).toBe("s2");
+});

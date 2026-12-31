@@ -398,10 +398,20 @@ def verify(req, selected, rows):
         pool = [s for s in pool if not fact(s).reported and not s.note]
         if not pool:
             return Check(State.UNCLEAR)
+    instructions = []
     if req.appointment and any(
         a in req.attributes for a in ("date", "time", "booking")
     ):
         pool = [s for s in pool if has(EVENT, s.excerpt)]
+        # Only event clauses can establish the date or clock time. Allow a
+        # separate instruction from that same document to establish preparation.
+        if "preparation" in req.attributes:
+            pages = {(s.doc, s.page) for s in pool if s.doc}
+            instructions = [
+                s
+                for s in selected
+                if (s.doc, s.page) in pages and not has(EVENT, s.excerpt)
+            ]
     if not pool:
         return Check(State.UNCLEAR)
     found = []
@@ -432,7 +442,8 @@ def verify(req, selected, rows):
                 )
             return attribute(name, s, text)
 
-        (found if any(supports(s) for s in pool) else missing).append(name)
+        candidates = pool + instructions if name == "preparation" else pool
+        (found if any(supports(s) for s in candidates) else missing).append(name)
     if (
         req.compare
         and len({s.date for s in pool if s.date}) < 2

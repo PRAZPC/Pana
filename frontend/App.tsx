@@ -320,6 +320,7 @@ export function App() {
             tab === 0 &&
             (answer ? (
               <Result
+                askAgain={(value) => ask(value)}
                 answer={answer}
                 q={last}
                 open={open}

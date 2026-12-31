@@ -2,9 +2,10 @@
 
 import re
 from dataclasses import asdict, dataclass, field
+from decimal import Decimal
 
 from .db import CASE
-from .evidence import Source, followup, has, linked, trend
+from .evidence import Source, dates, followup, has, linked, trend
 from .ingest import VISIT
 from .measurements import day, describe, observations, period
 from .retrieval import ATTRIBUTES, blocked, tokens
@@ -222,6 +223,17 @@ def measurement(req, docs, subject):
     a = Brief(
         subject, describe(series, subject), rows, "comparison" if many else "supported"
     )
+    if (
+        many
+        and has(r"^did\b.+\bchange\b", q)
+        and not has(r"\b(?:not|no|how|why|or)\b", q)
+        and len(series) == 2
+        and series[0].unit == series[1].unit
+    ):
+        if "stayed the same" in a.lead:
+            a.lead = "No. " + a.lead
+        elif "fell by" in a.lead or "rose by" in a.lead:
+            a.lead = "Yes. " + a.lead
     if many:
         a.lead_refs = [series[0].source.id, series[-1].source.id]
         for point in series:
@@ -394,10 +406,14 @@ def appointment(req, docs):
         q,
     ):
         for d in docs:
-            if d.title != VISIT or d.date != s.date:
+            if d.doc != s.doc or d.page != s.page:
+                continue
+            if d != s and any(date != when for date in dates(d.excerpt)):
                 continue
             parts = pieces(d.excerpt)
-            if d == s or has(r"\bbring|carry|take along", d.excerpt):
+            if d == s or has(
+                r"\b(?:bring|carry|take along|fast\w*|prepar\w*)\b", d.excerpt
+            ):
                 keep = [
                     t
                     for t in parts
@@ -413,6 +429,31 @@ def appointment(req, docs):
             a.outcome = "partial"
             a.limit = "I couldn’t verify any preparation instructions."
     return a
+
+
+def screening_plan(answer, source, docs):
+    """Keep recommendations from the same exam separate from its findings."""
+    if not source.doc or not has("screen|ophthalm|retin|eye", source.title):
+        return answer
+    for row in docs:
+        if (
+            row.doc == source.doc
+            and row not in answer.rows
+            and has(
+                r"\b(?:repeat|due|recommend\w*|return|again|interval|next)\b",
+                row.excerpt,
+            )
+            and not blocked(row.excerpt)
+            and not any(
+                x.doc == row.doc
+                and x.page == row.page
+                and x.start < row.end
+                and row.start < x.end
+                for x in answer.rows
+            )
+        ):
+            answer.add(row, row.excerpt)
+    return answer
 
 
 def screening(req, docs, select):
@@ -448,10 +489,31 @@ def screening(req, docs, select):
         return missing("the screening finding")
     s, t = select([(s, s.excerpt) for s in findings])
     a = Brief("Eye screening", cite(s, t), [s])
-    for p in plan:
-        if p != s and p.doc == s.doc:
-            a.add(p, p.excerpt)
-    return a
+    return screening_plan(a, s, screens)
+
+
+def administered(s, text):
+    """Require an event with an identifiable object, not an action label."""
+    if not has(r"\b(?:given|administered|received)\b", text) or has(
+        r"\b(?:to be|will be|if|planned|might be|may be|could be|should be|due to be)\b",
+        text,
+    ):
+        return False
+    if has(
+        r"\b(?:leaflet|brochure|handout|consent|information|advice|education|instructions|not given|not administered)\b",
+        text,
+    ):
+        return False
+    if has(VAX, text):
+        return True
+    if not has(VAX, s.title):
+        return False
+    # The surrounding document can also contain consent, handouts and
+    # reactions. Only use a bare status under an explicitly named column.
+    return any(
+        has(VAX, col) and bool(re.search(r"[A-Za-z]", value))
+        for col, value in zip(s.columns, s.cells)
+    ) or has(r"^(?:given|administered|received)\s*:\s*[a-z]", text)
 
 
 def immunisation(q, docs):
@@ -462,15 +524,7 @@ def immunisation(q, docs):
     given = [
         s
         for s in rows
-        if any(
-            has(r"\b(?:given|administered|received)\b", t)
-            and (has(VAX, t) or has("vaccin", s.title))
-            and not has(
-                r"\b(?:to be|will be|if|planned|might be|may be|could be|should be|due to be)\b",
-                t,
-            )
-            for t in pieces(s.excerpt)
-        )
+        if any(administered(s, t) for t in pieces(s.excerpt))
         and not has(negative, s.excerpt)
         and not has("allergy", s.excerpt)
     ]
@@ -502,16 +556,27 @@ def immunisation(q, docs):
             a.outcome = "partial"
             a.add(discussed[-1], cite(discussed[-1], discussed[-1].excerpt))
         return a
-    given.sort(key=lambda s: (s.label.endswith("· given"), s.date))
+    given.sort(key=lambda s: (s.date, s.label.endswith("· given"), has(VAX, s.excerpt)))
     g = given[-1]
-    a = Brief("Vaccination record", f"Given · {cite(g, g.excerpt)}", [g])
+    event = next(t for t in pieces(g.excerpt) if administered(g, t))
+    pair = re.fullmatch(
+        r"(?:(?:vaccin\w*|shot|jab)\s+)?(?:given|received|administered)\s*:\s*(.+)",
+        event,
+        re.I,
+    )
+    lead = (
+        f"The vaccination listed as given on {day(g.date)} was {short(pair[1])}."
+        if pair
+        else f"On {day(g.date)}, the record notes “{short(event)}”."
+    )
+    a = Brief("Vaccination record", lead, [g])
     for s in given[:-1]:
         a.add(s, "Given · " + cite(s, s.excerpt))
     if discussed:
         d = max(discussed, key=lambda s: (bool(has(negative, s.excerpt)), s.date))
         if d != g:
             a.lead_refs.append(d.id)
-            a.lead += " Discussed · " + short(part(d, VAX) or d.excerpt) + "."
+            a.lead += f" The discussion was recorded as “{short(d.excerpt)}”."
             a.add(d, cite(d, d.excerpt))
     if discussed and has(
         r"\b(?:not|never|without|unconfirmed|only|proof|confirm|versus|compared)\b", q
@@ -591,6 +656,15 @@ def amount(s, names):
     return ""
 
 
+def same_strength(first, second):
+    """Only compare the same named drug in matching units."""
+    pattern = r"(.+?)\s+(\d+(?:\.\d+)?)\s*([^\d\s]+)"
+    a, b = [re.fullmatch(pattern, text.casefold()) for text in (first, second)]
+    if not a or not b or a[1] != b[1] or a[3] != b[3]:
+        return None
+    return Decimal(a[2]) == Decimal(b[2])
+
+
 def medicine(q, docs, notes, names, select):
     plans = [
         s for s in docs if s.title == VISIT and (has(STRENGTH, s.excerpt) or linked(s))
@@ -614,7 +688,11 @@ def medicine(q, docs, notes, names, select):
         if not course:
             return missing("a discharge prescription")
         s = course[-1]
-        return Brief("Discharge instructions", cite(s, s.excerpt), [s])
+        return Brief(
+            "Discharge instructions",
+            f"The discharge record on {day(s.date)} lists {short(s.excerpt)}.",
+            [s],
+        )
     if names and has(STOPPED, q):
         # Bind the action to the named medicine in the same clause. Never
         # convert a negative, conditional or a neighbouring drug into a stop.
@@ -681,16 +759,20 @@ def medicine(q, docs, notes, names, select):
             reported_value = amount(r, names)
             if not clinic_value or not reported_value:
                 return None
-            different = clinic_value.casefold() != reported_value.casefold()
+            different = same_strength(clinic_value, reported_value) is False
             a = Brief(
-                "Clinic plan and hospital report",
+                "The clinic and hospital list different amounts"
+                if different
+                else "Clinic plan and hospital report",
                 f"The clinic recorded {clinic_value} on {day(p.date)}. The hospital listed {reported_value} on {day(r.date)} as reported, not verified.",
                 [p, r],
                 "comparison",
                 "I can’t establish why the entries differ or what you took. Ask your doctor which dose to take."
                 if different
                 else "The reported list does not establish what you took.",
-                suggestion="Which dose should I follow given the different records?",
+                suggestion="Which dose should I follow given the different records?"
+                if different
+                else "Can we confirm my current dose?",
             )
             for s in plans:
                 if p.date in linked(s) and s.date > r.date:
@@ -729,11 +811,7 @@ def compose(req, rows, select):
     docs = [
         s
         for s in rows
-        if s.kind == "document"
-        and s.topic
-        and s.date
-        and s.date <= CASE
-        and not blocked(s.excerpt)
+        if s.kind == "document" and s.date and s.date <= CASE and not blocked(s.excerpt)
     ]
     notes = [
         s
@@ -774,15 +852,12 @@ def compose(req, rows, select):
             plans = [s for s in docs if s.title == VISIT and amount(s, linked_names)]
             if plans:
                 p = plans[-1]
-                different = (
-                    amount(n, linked_names).casefold()
-                    != amount(p, linked_names).casefold()
-                )
-                contrast = (
-                    "The amounts differ."
-                    if different
-                    else "The recorded amounts match."
-                )
+                equal = same_strength(amount(n, linked_names), amount(p, linked_names))
+                contrast = {
+                    True: "The recorded amounts match.",
+                    False: "The amounts differ.",
+                    None: "I can’t compare the recorded amounts directly.",
+                }[equal]
                 a = Brief(
                     "Your note and the clinic record",
                     f"{contrast} You wrote: {short(n.excerpt)}. The clinic listed {amount(p, linked_names)} on {day(p.date)}.",
@@ -874,7 +949,6 @@ def compose(req, rows, select):
                 s
                 for s in rows
                 if s.kind == "leaflet"
-                and s.topic
                 and not blocked(s.excerpt)
                 and has(re.escape(subject), s.excerpt)
             ]

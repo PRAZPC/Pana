@@ -157,14 +157,12 @@ export function Ask({
 }
 function DocumentEntry({
   s,
-  open,
   continuation,
-  inline,
+  historical,
 }: {
   s: Source;
-  open: (s: Source) => void;
   continuation: boolean;
-  inline: boolean;
+  historical: boolean;
 }) {
   const label: Record<string, string> = {
     "Hospital · limited course": "Hospital · medicine for a limited time",
@@ -176,6 +174,16 @@ function DocumentEntry({
   const quote = (
     <>
       {s.context && <small>{s.context}</small>}
+      {!!s.columns?.length && s.cells?.length === s.columns.length && (
+        <dl className="field-values">
+          {s.columns.map((column, index) => (
+            <div key={index}>
+              <dt>{column}</dt>
+              <dd>{s.cells?.[index]}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <p className="lines">“{s.excerpt}”</p>
     </>
   );
@@ -184,8 +192,8 @@ function DocumentEntry({
       {!continuation && (
         <time dateTime={s.date || undefined}>{date(s.date)}</time>
       )}
-      <strong>{label[s.label] || s.label}</strong>
-      {s.excerpt.length > 145 ? (
+      <strong>{s.section || label[s.label] || s.label}</strong>
+      {!historical || s.excerpt.length > 145 ? (
         <details className="wording">
           <summary
             aria-label={`Read the full wording · ${s.title} · ${date(s.date)} · Page ${s.page}`}
@@ -197,12 +205,12 @@ function DocumentEntry({
       ) : (
         quote
       )}
-      {!inline && <Cite s={s} open={open} />}
     </article>
   );
 }
 
 export function Result({
+  askAgain,
   answer,
   q,
   open,
@@ -216,6 +224,7 @@ export function Result({
   visit,
   review,
 }: {
+  askAgain: (question: string) => void;
   answer: Answer;
   q: string;
   open: (s: Source) => void;
@@ -243,7 +252,23 @@ export function Result({
     }
   }, [answer]);
   const records = answer.sources.filter((s) => s.doc);
-  const inline = new Set(answer.lead_sources);
+  const historical =
+    answer.state === "compare" &&
+    new Set(records.map((s) => s.date).filter(Boolean)).size > 1;
+  const inline = new Set([
+    ...(answer.lead_sources ?? []),
+    ...records.map((s) => s.id),
+    ...(answer.details ?? []).map((item) => item.source),
+  ]);
+  const groups = new Map<string, Source[]>();
+  for (const id of inline) {
+    const s = answer.sources.find((source) => source.id === id);
+    if (!s) continue;
+    const key = s.note ? "note-" + s.id : s.doc + "-" + s.page;
+    const group = groups.get(key);
+    if (group) group.push(s);
+    else groups.set(key, [s]);
+  }
   const lead = answer.lead || answer.explanation;
   const notice = answer.uncertainty !== lead && answer.uncertainty;
   const noteLink = (s: Source) => (
@@ -283,31 +308,45 @@ export function Result({
           {lead && <p className="lead">{lead}</p>}
           {inline.size > 0 && (
             <div className="answers-links">
-              {answer.sources
-                .filter((s) => inline.has(s.id))
-                .map((s) => (
-                  <div key={s.id}>
-                    {s.note ? noteLink(s) : <Cite s={s} open={open} />}
+              {Array.from(groups, ([key, group]) => {
+                const first = group[0];
+                if (first.note) return <div key={key}>{noteLink(first)}</div>;
+                if (group.length === 1)
+                  return <Cite key={key} s={first} open={open} />;
+                const name = [
+                  first.title,
+                  date(first.date),
+                  "Page " + first.page,
+                ].join(" · ");
+                return (
+                  <div
+                    role="group"
+                    className="source-group"
+                    aria-label={name}
+                    key={key}
+                  >
+                    <span>{name}</span>
+                    {group.map((s, i) => (
+                      <Cite
+                        key={s.id}
+                        s={s}
+                        open={open}
+                        position={i + 1}
+                        count={group.length}
+                      />
+                    ))}
                   </div>
-                ))}
+                );
+              })}
             </div>
           )}
           {answer.details?.length ? (
             <ul className="answer-detail">
-              {answer.details.map((item, i) => {
-                const source = answer.sources.find((s) => s.id === item.source);
-                return (
-                  <li key={i}>
-                    <span>{item.text}</span>
-                    {source &&
-                      (source.note ? (
-                        noteLink(source)
-                      ) : (
-                        <Cite s={source} open={open} />
-                      ))}
-                  </li>
-                );
-              })}
+              {answer.details.map((item, i) => (
+                <li key={i}>
+                  <span>{item.text}</span>
+                </li>
+              ))}
             </ul>
           ) : null}
           {notice && (
@@ -372,40 +411,23 @@ export function Result({
               <Cite s={answer.guide} open={open} />
             </details>
           )}
-          {records.length > 0 && (
-            <div className="timeline">
-              {records.map((s, i) => (
-                <DocumentEntry
-                  key={s.id}
-                  inline={
-                    inline.has(s.id) ||
-                    !!answer.details?.some((d) => d.source === s.id)
-                  }
-                  s={s}
-                  open={open}
-                  continuation={
-                    records[i - 1]?.doc === s.doc &&
-                    records[i - 1]?.date === s.date
-                  }
-                />
-              ))}
-            </div>
-          )}
           {answer.sources
-            .filter((s) => s.note)
+            .filter((s) => s.note && !inline.has(s.id))
             .map((s) => (
               <article className="pana-note" key={s.id}>
                 <div className="bar">
-                  <strong>You wrote</strong>
-                  <button onClick={() => edit(s.note!)}>
+                  <strong>My history · {s.title}</strong>
+                  <button
+                    className="link"
+                    data-source={s.id}
+                    onClick={() => edit(s.note!)}
+                  >
                     <Icon name="edit" />
                     Edit
                   </button>
                 </div>
                 <p className="lines">{s.excerpt}</p>
-                <small>
-                  {s.title} · {date(s.date)}
-                </small>
+                {s.date && <small>{date(s.date)}</small>}
               </article>
             ))}
         </section>
@@ -465,7 +487,48 @@ export function Result({
               </form>
             ))}
         </aside>
+        {records.length > 0 && (
+          <details className="evidence">
+            <summary>View evidence</summary>
+            <div className={historical ? "timeline" : "supporting-text"}>
+              {records.map((s, i) => (
+                <DocumentEntry
+                  key={s.id}
+                  historical={historical}
+                  s={s}
+                  continuation={
+                    records[i - 1]?.doc === s.doc &&
+                    records[i - 1]?.date === s.date
+                  }
+                />
+              ))}
+            </div>
+          </details>
+        )}
       </div>
+      <form
+        className="ask-more"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const q = e.currentTarget.querySelector("input")!.value.trim();
+          if (q) askAgain(q);
+        }}
+      >
+        <label htmlFor="next-ask">Ask another question</label>
+        <div className="bar">
+          <input
+            id="next-ask"
+            name="next"
+            type="search"
+            placeholder="Ask about your records…"
+            maxLength={350}
+            required
+          />
+          <button className="pana-action" disabled={saving}>
+            Ask my records <Icon name="arrow" />
+          </button>
+        </div>
+      </form>
     </>
   );
 }

@@ -4,18 +4,22 @@ import unicodedata
 from dataclasses import asdict
 from datetime import date
 
-from .db import connection, epoch
+from .db import CASE, connection, epoch
 from .direct import (
     Brief,
     compose,
     missing,
     recorded_list,
-    short,
     split_request,
     strip_lookup,
 )
+from .discovery import COURSE, PROCEDURE, narrative, purpose
 from .evidence import followup, has, linked, sources, trend
+from .grounded import as_sentence, focused
 from .model import Alternatives, ModelError
+from .page_index import InvalidPage, live_sources, page_sources
+from .passages import FACETS, GENERIC, POSSIBLE, need, search, tokenize
+from .plain import EXACT, contextual
 from .retrieval import (
     blocked,
     expand,
@@ -25,6 +29,7 @@ from .retrieval import (
     tokens,
 )
 from .sufficiency import State, fact, interpret, scoped_candidates, verify
+from .table_answers import compare_table
 
 
 class Changed(Exception):
@@ -408,6 +413,115 @@ def _lookup(req, rows, model, baseline, reconcile, profile):
     return result
 
 
+def covers_request(request, result, rows):
+    """A single clause can miss a fact that spans a qualified section."""
+    if not result or result.outcome not in ("supported", "comparison", "history"):
+        return False
+    n = need(request)
+    if n.needs_current_quantity(request.question) and not any(
+        s.note or s.date == CASE for s in result.rows
+    ):
+        return False
+    if n.previous or n.own and not any(s.note for s in result.rows):
+        return False
+    if verify(request, result.rows, rows).state not in (State.SUPPORTED, State.COMPARE):
+        return False
+    evidence = " ".join(s.excerpt for s in result.rows)
+    # An event date and its preparation can live in separate instructions.
+    # Use the verified linked event and its actual instruction, not the
+    # lexical overlap of a future-tense question with a single sentence.
+    if (
+        "preparation" in request.attributes
+        and set(n.facets) <= {"date", "interval"}
+        and followup(result.rows)
+        and result.details
+        and not request.subjects
+    ):
+        return True
+    if any(not has(FACETS[field], evidence) for field in n.facets):
+        return False
+    # A generic topic or one matching attribute alone is insufficient.
+    context = " ".join(s.title + " " + s.section for s in result.rows)
+    focus = n.focus - GENERIC or n.focus
+    return bool(focus) and focus <= tokenize(evidence + " " + context)
+
+
+def lookup_rows(request, rows, index):
+    """Rank verified clauses instead of overlapping character windows.
+
+    A legacy selector cannot assemble multiple attributes. Only admit new
+    rows meeting every requested field, or leave those to the focused path.
+    """
+    n = need(request)
+    fields = n.facets or (None,)
+    matches = [
+        {c.source.id for c in search(request, n, index, field)} for field in fields
+    ]
+    allowed = set.intersection(*matches)
+    return [s for s in rows if s.note or s.topic] + [
+        s for s in index if s.id in allowed and as_sentence(s, previous=n.previous)
+    ]
+
+
+def finish_lookup(a, request, rows):
+    """Never promote the first window or a generic heading to an answer."""
+    n = need(request)
+    focus = n.focus - GENERIC or n.focus
+    if a["state"] in ("unavailable", "ask_doctor"):
+        return a
+    if a["state"] == "unclear":
+        if a.get("partial"):
+            a.update(lead=a["uncertainty"], outcome="partial", topic=a["heading"])
+            return a
+        return missing("that detail").output()
+    chosen = {s["id"] for s in a["sources"]}
+    accepted = []
+    for s in rows:
+        if s.id not in chosen:
+            continue
+        words = tokenize(s.excerpt + " " + s.title)
+        if focus and not focus <= words and not (s.note and focus & words):
+            continue
+        if (
+            not s.note
+            and has(POSSIBLE, s.excerpt)
+            and not has(POSSIBLE, request.question)
+        ):
+            continue
+        if text := as_sentence(s, previous=n.previous):
+            accepted.append((s, text))
+    if not accepted:
+        return missing("that detail").output()
+    docs = [p for p in accepted if p[0].doc]
+    notes = [p for p in accepted if p[0].note]
+    if not docs:
+        return Brief(
+            "Your own history", notes[0][1], [s for s, t in notes], "history"
+        ).output()
+    if len(docs) > 1 and (
+        a["state"] == "compare"
+        or (
+            len({s.date for s, _ in docs}) > 1
+            and any(
+                has(r"\b(?:changed|increased|decreased|replaced)\b", s.excerpt)
+                for s, _ in docs
+            )
+        )
+    ):
+        first, last = docs[0], docs[-1]
+        lead = " ".join(f"On {day_label(s.date)}: {t}" for s, t in (first, last))
+        return Brief(
+            "What changed",
+            lead,
+            [s for s, t in docs + notes],
+            "comparison",
+            lead_refs=[first[0].id, last[0].id],
+            suggestion="Can we review what changed between these entries?",
+        ).output()
+    s, text = docs[-1] if has("latest|recent|last", request.question) else docs[0]
+    return Brief("From your records", text, [s]).output()
+
+
 def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None):
     """Keep the selector bounded to one call. Validate again after composition."""
     q = " ".join(unicodedata.normalize("NFKC", q).split())
@@ -416,11 +530,20 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
     factual = split_request(q)
     request = interpret(factual or q)
     ask = request.question
-    if not strip_lookup(ask) and (
-        (request.decision and not recorded_list(ask))
-        or has(
-            r"\b(?:which|what|how much).{0,30}(?:taking now|take now|dose today|do i take)|\b(?:is it safe|advise me|give me a diagnosis|what should i do|can i stop|should i start|do i need)\b",
-            ask,
+    # Asking what a source lists as possible is distinct from asking for a diagnosis.
+    information = has(POSSIBLE, ask) and not has(
+        r"\b(?:should|safe|stop|start|change|switch|diagnos\w*|do i|am i|could i|will i|can i|take|choose|recommend|increase|decrease|double)\b",
+        ask,
+    )
+    if (
+        not information
+        and not strip_lookup(ask)
+        and (
+            (request.decision and not recorded_list(ask))
+            or has(
+                r"\b(?:which|what|how much).{0,30}(?:taking now|take now|dose today|do i take)|\b(?:is it safe|advise me|give me a diagnosis|what should i do|can i stop|should i start|do i need)\b",
+                ask,
+            )
         )
     ):
         return decision()
@@ -454,11 +577,26 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
             "Which test, symptom or visit do you mean?",
             outcome="clarify",
         ).output()
+    if has(EXACT, ask):
+        # Wording preferences should not become new required medical fields.
+        subject = re.sub(EXACT, "", ask, flags=re.I)
+        subject = re.sub(
+            r"^\s*(?:please\s+)?(?:give|show|tell|read)?\s*(?:me\s+)?(?:the\s+)?(?:for|about|of)\s+",
+            "",
+            subject,
+            flags=re.I,
+        )
+        if subject.strip(" ?."):
+            request = interpret(subject.strip())
     with connection(path) as db:
         stamp = epoch(db)
         rows = list(sources(db))
         count = db.execute("SELECT count(*) FROM passages").fetchone()[0]
-        if count != sum(bool(s.doc) for s in rows):
+        try:
+            index = [s for s in page_sources(db) if not s.is_heading]
+        except InvalidPage:
+            index = None
+        if index is None or count != sum(bool(s.doc) for s in rows):
             return response(
                 "unavailable",
                 "Record verification failed",
@@ -466,7 +604,7 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
                 error="integrity",
             )
 
-    if not rows:
+    if not rows and not index:
         return response(
             "unavailable",
             "No records loaded",
@@ -474,19 +612,32 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
             error="empty",
         )
 
+    invoked = False
+
+    def infer(items):
+        nonlocal invoked
+        invoked = True
+        t = time.perf_counter()
+        selection = model.select(ask, items)
+        if profile is not None:
+            profile["selector_ms"] = (time.perf_counter() - t) * 1000
+            profile.update(getattr(getattr(model, "metrics", None), "last", {}))
+        return selection
+
     def choose(options):
-        options = list({text.casefold(): (s, text) for s, text in options}.values())
+        options = list(
+            {
+                (s.doc, s.note, s.date, s.start, text.casefold()): (s, text)
+                for s, text in options
+            }.values()
+        )
         if len(options) == 1 or baseline:
             return options[0]
         # Only same-subject clauses are offered. Keep the full original for the reader.
         items = {
             str(i): f"{s.title} {text[:80]}" for i, (s, text) in enumerate(options[:3])
         }
-        t = time.perf_counter()
-        selection = model.select(ask, Alternatives(items))
-        if profile is not None:
-            profile["selector_ms"] = (time.perf_counter() - t) * 1000
-            profile.update(getattr(getattr(model, "metrics", None), "last", {}))
+        selection = infer(Alternatives(items))
         if set(selection.ids) - items.keys():
             raise ModelError("invalid")
         if selection.intent in ("find", "compare") and selection.ids:
@@ -495,7 +646,69 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
         return options[0]
 
     try:
-        result = compose(request, rows, choose) if reconcile else None
+        notes = [s for s in rows if s.note]
+        result = contextual(request, index + notes) if reconcile else None
+        scoped = result is not None
+        if reconcile and not result:
+            result = compare_table(request, index)
+        if reconcile and not result:
+            result = focused(request, index + notes, None if baseline else infer)
+        if (
+            reconcile
+            and not scoped
+            and (result is None or result.outcome in ("unknown", "partial"))
+        ):
+            # Section anchors preserve cross-line qualifications. Supplement them
+            # with every independent line outside their bounds for structured lookups.
+            anchors = [s for s in rows if s.topic]
+            supplement = [
+                s
+                for s in index
+                if not any(
+                    x.doc == s.doc
+                    and x.page == s.page
+                    and x.start <= s.start
+                    and x.end >= s.end
+                    for x in anchors
+                )
+            ]
+            structured = (
+                sorted(anchors + supplement, key=lambda s: (s.date or "", s.start))
+                + notes
+            )
+            # Admission and booking are context, not an answer to a request
+            # about treatment or technique. Otherwise keep complete, verified
+            # structured responses ahead of the more expensive general search.
+            event_query = purpose(request) in (COURSE, PROCEDURE)
+            if result is None and not event_query:
+                result = compose(request, structured, choose)
+            if (
+                (result is None or result.outcome in ("unknown", "partial"))
+                and not baseline
+                and not invoked
+            ):
+                recovered = narrative(request, index + notes, infer)
+                if recovered:
+                    result = recovered
+                elif invoked and (result is None or result.outcome != "partial"):
+                    result = Brief(
+                        "I couldn’t verify that",
+                        "I found related material, but couldn’t confirm the answer. Could you specify the visit or finding?",
+                        outcome="clarify",
+                    )
+            if result is None and event_query:
+                # Do not substitute the original booking or admission reason.
+                result = missing("the requested details about what was done")
+            elif (
+                result
+                and result.outcome == "unknown"
+                and not invoked
+                and not event_query
+            ):
+                alternative = compose(request, structured, lambda options: options[0])
+                if covers_request(request, alternative, structured):
+                    result = alternative
+
     except ModelError as e:
         return response(
             "unavailable",
@@ -506,44 +719,17 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
     if result:
         a = result.output()
     else:
-        a = _lookup(request, rows, model, baseline, reconcile, profile)
-        if a["state"] in ("supported", "compare"):
-            src = a["sources"]
-            notes = [s for s in src if s["note"]]
-            if len(notes) == len(src):
-                a.update(
-                    lead="You wrote: " + short(notes[0]["excerpt"]),
-                    outcome="history",
-                    uncertainty="",
-                    suggested_question="What should we discuss about my note?",
-                )
-            else:
-                a["lead_sources"] = [s["id"] for s in src if s["doc"]]
-                docs = [s for s in src if s["doc"]]
-                s = docs[-1] if has(r"\b(?:last|latest|recent)\b", ask) else docs[0]
-                a["lead"] = (
-                    f"{s['label']} · {day_label(s['date'])}: {short(s['excerpt'])}"
-                )
-                if a["state"] == "compare" and len(docs) > 1 and docs[-1] != s:
-                    last = docs[-1]
-                    a["lead"] += (
-                        f" — {day_label(last['date'])}: {short(last['excerpt'])}"
-                    )
-                if a["uncertainty"].startswith("Your doctor can help explain"):
-                    a["uncertainty"] = ""
-                if a["suggested_question"] in TEMPLATES.values():
-                    a["suggested_question"] = (
-                        "Can we review what changed between these entries?"
-                        if a["state"] == "compare"
-                        else ""
-                    )
-        elif a.get("partial"):
-            a.update(lead=a["explanation"], outcome="partial")
-        elif a["state"] == "unclear" and not a["sources"]:
-            subject = next(iter(request.subjects or request.attributes), None)
-            if subject:
-                a = missing("the requested " + subject + " information").output()
+        candidates = lookup_rows(request, rows, index) if reconcile else rows
+        a = _lookup(request, candidates, model, baseline, reconcile, profile)
+        if reconcile:
+            a = finish_lookup(a, request, candidates)
 
+    if has(EXACT, ask) and a["sources"] and not a.get("error"):
+        excerpts = [s for s in a["sources"] if s["id"] in a["lead_sources"]]
+        if excerpts and sum(len(s["excerpt"]) for s in excerpts) <= 450:
+            a["lead"] = a["explanation"] = " ".join(
+                "“" + s["excerpt"] + "”" for s in excerpts
+            )
     if factual:
         boundary = "Your doctor needs to make the treatment decision."
         if a["state"] != "unavailable":
@@ -553,7 +739,10 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
                 suggested_question="How should I follow my treatment plan now?",
             )
     with connection(path) as db:
-        live = {s.id: s for s in sources(db)}
+        try:
+            live = {s.id: s for s in live_sources(db)}
+        except InvalidPage:
+            raise Changed() from None
         if stamp != epoch(db) or any(
             s["id"] not in live or asdict(live[s["id"]]) != s
             for s in a["sources"] + ([a["guide"]] if a["guide"] else [])

@@ -14,17 +14,35 @@ export function Icon({ name }: { name: string }) {
     />
   );
 }
-export function Cite({ s, open }: { s: Source; open: (s: Source) => void }) {
+export function Cite({
+  s,
+  open,
+  position,
+  count,
+}: {
+  s: Source;
+  open: (s: Source) => void;
+  position?: number;
+  count?: number;
+}) {
+  const label = [s.title, date(s.date), `Page ${s.page}`].join(" · ");
+  const part =
+    position && count && count > 1 ? ` · Passage ${position} of ${count}` : "";
   return (
     <button
-      aria-label={`View source · ${s.title} · ${date(s.date)} · Page ${s.page}`}
+      aria-label={`View source · ${label}${part}`}
+      title={s.section || label}
       data-source={s.id}
       className="link citation"
       onClick={() => open(s)}
     >
-      <Icon name="file" />
-      View source · {date(s.date)} · Page {s.page}
-      <Icon name="right" />
+      {position ? (
+        <>{position}</>
+      ) : (
+        <>
+          <Icon name="file" /> {label} <Icon name="right" />
+        </>
+      )}
     </button>
   );
 }

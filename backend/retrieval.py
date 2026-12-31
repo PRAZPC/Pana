@@ -223,7 +223,7 @@ def rank(q, rows):
     }
     # Date-only hits cannot crowd out a named subject or its explicit plan reference.
     if named_topics:
-        pool = [s for s in pool if s.topic in named_topics or s.note]
+        pool = [s for s in pool if s.topic in named_topics or not s.topic]
     # Compare like measurements. A glucose query need not include HbA1c.
     if "glucose" in query and not query & {"hba1c", "a1c"} and not leaf and not own:
         pool = [s for s in pool if "glucose" in tokens(s.excerpt)]
@@ -316,9 +316,6 @@ def rank(q, rows):
             positive = [
                 s for s in positive if has(r"blood (?:type|group)|\bABO\b", s.excerpt)
             ]
-    # Cite full reviewed spans in preference to windows that may cut a qualifier.
-    if any(s.topic for s in positive):
-        positive = [s for s in positive if s.topic or s.note]
     # A lipid result should not expand into a plan just because a medicine
     # or a side effect shares words with the comparison request.
     if (
