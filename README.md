@@ -1,12 +1,13 @@
-# Pana
+# Pana · Reader 1.2 preview
 
 Pana is a single-user patient portal for exploring a supplied set of ten synthetic medical PDFs. You can ask questions, check the original wording, keep personal notes and prepare questions for a doctor. After setup, the records, web interface and language model all run locally on your laptop.
 
-![Pana’s Ask screen using fictional stationery records](docs/home1366.png)
+> **Preview branch** — The commands below check out `feat/reader-grounded-conversations`. To explore the interface without the document archive, run `python start.py --demo` after setup. This uses a separate stationery notebook.
 
 ## Features
 
-- Ask questions in plain language and compare entries across dates.
+- Ask a question, follow up in the same conversation, switch topics or compare visits.
+- Inspect which parts of a narrative answer came from Qwen and which came from the application.
 - Expand quoted passages and open the source page or original PDF.
 - See which details are missing and when a decision needs a doctor.
 - Add and edit personal history, shown separately from document evidence.
@@ -16,7 +17,14 @@ Pana is a single-user patient portal for exploring a supplied set of ten synthet
 
 During import, Pana checks each PDF against the supplied [position map](config/anchors.json). It extracts text with pypdf and verifies the page hashes and character offsets that identify each reviewed passage. SQLite stores the original PDFs, extracted text and passage locations.
 
-The backend ranks passages and current notes by how well they match the terms, dates and context of your question. Qwen runs locally through llama.cpp. It identifies what you’re asking for and selects passage IDs from the shortlist. Python checks the selection, follows dated references and verifies quotations and note revisions before assembling an answer from the evidence. Each document citation opens the supporting page. If the evidence is incomplete, Pana flags the gap. Your notes, earlier revisions and saved visit questions stay in the local database.
+The supplied map covers 53 reviewed passages. Reader can also search the extracted pages beyond those locations. It reconstructs rows and sections, keeps references to the page text and rechecks the cited sources before returning an answer. A citation lets you inspect the original context. It does not guarantee that the response is relevant or complete.
+
+1. **Find the evidence.** Reader combines word matches, dates and section information with a local MiniLM embedding model. It compares 384-dimensional vectors in an in-memory SQLite index. The index is rebuilt as needed and is separate from your saved notebook.
+2. **Interpret the conversation.** The browser sends up to 24 recent questions and their source identifiers. Reader looks up the current evidence again. Previous generated answers do not become facts. Select **New question** to start a separate thread.
+3. **Write and check the answer.** Qwen can select evidence and write patient-facing sentences. Reader checks claims against the cited text, including numbers, time, attribution and negation. If a draft fails, it can request one independent generation from the evidence. Unsupported wording is replaced with record-based text or an uncertainty message. The application handles arithmetic, exact lookups and treatment decision boundaries.
+4. **Inspect the result.** Open a citation to see the highlighted excerpt. When available, expand **How this answer was written** for sentence attribution. A separate caveat or date heading can come from the application.
+
+**Use full records instead** selects a different context strategy. Long collections may still require focused search. It can take longer and may miss details. Neither mode sends records to an external model.
 
 ## Tech Stack
 
@@ -27,7 +35,8 @@ The backend ranks passages and current notes by how well they match the terms, d
 | Validation | Pydantic | Check API data and the model’s structured selections |
 | Documents | pypdf 6.21.4 | Extract text for passage verification |
 | Storage | SQLite | Store PDFs, citations, notes and visit questions |
-| Evidence selection | [Qwen2.5-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF), GGUF Q4_K_M | Identify the request and select relevant passages |
+| Local answer generation | [Qwen2.5-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF), GGUF Q4_K_M | Select evidence and compose answers on CPU with a 12,288-token Reader context |
+| Semantic search | [all-MiniLM-L6-v2](https://huggingface.co/second-state/All-MiniLM-L6-v2-Embedding-GGUF), GGUF Q8_0 | Find related passages with a second loopback process on a dynamically allocated port |
 | Inference | [llama.cpp b13755](https://github.com/ggml-org/llama.cpp/releases/tag/b13755) | Run the model on the CPU at `127.0.0.1:8081` |
 
 The Pana kit supplied the design assets, review tools and position map. The repository includes the font licenses for [DM Sans](frontend/assets/fonts/dm-sans/OFL.txt) and [Fraunces](frontend/assets/fonts/fraunces/OFL.txt). See [model sources and license notes](docs/model-comparison.md#weights-and-runtime) for the separately downloaded weights.
@@ -40,7 +49,7 @@ The Pana kit supplied the design assets, review tools and position map. The repo
 | Python | 3.12.x with pip and venv. Tested with 3.12.16. |
 | Node.js | 22.12 or newer with npm. Tested with Node 26.13.1 and npm 11.20.0. |
 | RAM | Designed for and tested on an 8 GB laptop. No minimum established. |
-| Free disk space | Allow several GB for packages, the build, runtime and database. The model alone is about 1.12 GB. |
+| Free disk space | Allow several GB for packages, the build, runtime and database. Qwen uses about 1.12 GB of storage and MiniLM about 25 MB. |
 | CPU | Tested on an Intel Core i5-7200U with AVX2. Automated setup requires x86-64. |
 | GPU | No dedicated GPU required. |
 | Internet | Needed to clone the repository and download dependencies, weights and llama.cpp. Normal use works offline after setup and import. |
@@ -50,7 +59,7 @@ The Pana kit supplied the design assets, review tools and position map. The repo
 
 [Windows](#windows) · [macOS](#macos) · [Linux](#linux)
 
-You need access to the private repository and a separate copy of `mayas-documents.zip`. The archive is excluded from Git. Keep it zipped alongside the cloned `Pana` directory. If it is elsewhere, replace the quoted path after `--zip`. The importer expects the original PDFs that match `config/anchors.json`.
+The source repository is public. For the supplied records you need a separate copy of `mayas-documents.zip`. The archive is excluded from Git. Keep it zipped alongside the cloned `Pana` directory. If it is elsewhere, replace the quoted path after `--zip`. The importer expects the original PDFs that match `config/anchors.json`.
 
 The default data directory is `.pana` in your home folder. The importer creates `records.sqlite3` and its schema automatically. To use another directory, set `PANA_HOME` to an absolute path outside the repository before setup and in every subsequent shell. Leave `PANA_MODEL` unset for the default `qwen25` profile. Pana does not load `.env` files.
 
@@ -69,10 +78,10 @@ curl.exe --version
 
 Check that Node is at least 22.12. If `py` is unavailable, run `python --version`. Use `python setup.py` in step 2 only if it reports 3.12.x.
 
-**2. Clone and build.** Sign in to GitHub when prompted. [The setup script](setup.py) creates `.venv`, installs the locked Python packages, downloads and checks the SHA-256 hashes of Qwen and the Windows CPU runtime, and extracts `llama-server.exe`. It then installs the locked npm dependencies with install scripts disabled and builds the frontend.
+**2. Clone and build.** [The setup script](setup.py) creates `.venv`, installs the locked Python packages, downloads and checks the SHA-256 hashes of Qwen, MiniLM and the Windows CPU runtime, and extracts `llama-server.exe`. It then installs the locked npm dependencies with install scripts disabled and builds the frontend.
 
 ```powershell
-git clone https://github.com/PRAZPC/Pana.git
+git clone --branch feat/reader-grounded-conversations https://github.com/PRAZPC/Pana.git
 cd Pana
 py -3.12 setup.py
 .\.venv\Scripts\Activate.ps1
@@ -115,7 +124,7 @@ On Intel (`x86_64`), install [Python 3.12 for macOS (universal2)](https://www.py
 python3.12 --version
 node --version
 npm --version
-git clone https://github.com/PRAZPC/Pana.git
+git clone --branch feat/reader-grounded-conversations https://github.com/PRAZPC/Pana.git
 cd Pana
 python3.12 -m venv .venv
 source .venv/bin/activate
@@ -124,7 +133,7 @@ npm --prefix frontend ci --ignore-scripts --no-audit --no-fund
 npm --prefix frontend run build
 ```
 
-**3. Download Qwen.** Keep this shell open. These commands use the URL, filename and SHA-256 digest from the [model configuration](backend/model_config.py). Continue only after the checksum passes.
+**3. Download Qwen and MiniLM.** Keep this shell open. These commands use the URL, filename and SHA-256 digest from the [model configuration](backend/model_config.py). Continue only after the checksum passes.
 
 ```zsh
 export PANA_HOME="${PANA_HOME:-$HOME/.pana}"
@@ -135,6 +144,11 @@ digest="$(python -c 'from backend.model import HASH; print(HASH)')"
 curl -fL --retry 3 "$url" -o "$model.part" &&
   echo "$digest  $model.part" | shasum -a 256 -c - &&
   mv "$model.part" "$model"
+embedding="$(python -c 'from backend.semantic import WEIGHTS; print(WEIGHTS)')"
+expected="$(python -c 'from backend.semantic import DIGEST; print(DIGEST)')"
+curl -fL --retry 3 "https://huggingface.co/second-state/All-MiniLM-L6-v2-Embedding-GGUF/resolve/544f204f2eaa2d71361ffc74d6df7170285b286a/$(basename "$embedding")" -o "$embedding.part" &&
+  echo "$expected  $embedding.part" | shasum -a 256 -c - &&
+  mv "$embedding.part" "$embedding"
 ```
 
 **4. Install one native runtime.** The [b13755 release assets](https://github.com/ggml-org/llama.cpp/releases/expanded_assets/b13755) include a macOS ARM64 archive. Intel Macs need a source build for this release.
@@ -191,6 +205,8 @@ python3.12 --version
 uname -m
 ```
 
+In WSL, install Linux tools inside the distribution and clone under your Linux home directory. If apt cannot find Python 3.12, check `cat /etc/os-release` and use a distribution that supplies Python 3.12 and its matching venv package, or install a standalone Python 3.12 with pip support. Check `command -v python3.12` and `python3.12 -m ensurepip --version`. Avoid using an interpreter inside a different project’s environment. If setup stops at `ensurepip`, preserve the incomplete `.venv` by renaming it and rerun setup with the working interpreter. Wait for setup to finish before activation or server checks.
+
 If you need Node.js, install Node 24 with [nvm](https://github.com/nvm-sh/nvm). Skip the clone if nvm is already installed in `~/.nvm`. Load `nvm.sh` again in any new shell where you need npm.
 
 ```bash
@@ -201,15 +217,15 @@ node --version
 npm --version
 ```
 
-**2. Clone and build.** The installer creates `.venv`, installs the locked Python packages, verifies the Qwen and Ubuntu runtime downloads against SHA-256 hashes, and unpacks the server and its libraries. It runs `npm ci` with install scripts disabled and builds the frontend.
+**2. Clone and build.** The installer creates `.venv`, installs the locked Python packages, verifies the Qwen, MiniLM and Ubuntu runtime downloads against SHA-256 hashes, and unpacks the server and its libraries. It runs `npm ci` with install scripts disabled and builds the frontend.
 
 ```bash
-git clone https://github.com/PRAZPC/Pana.git
+git clone --branch feat/reader-grounded-conversations https://github.com/PRAZPC/Pana.git
 cd Pana
-python3.12 setup.py
-source .venv/bin/activate
-server="${PANA_HOME:-$HOME/.pana}/b13755/llama-server"
-test -x "$server" || chmod u+x "$server"
+python3.12 setup.py &&
+source .venv/bin/activate &&
+server="${PANA_HOME:-$HOME/.pana}/b13755/llama-server" &&
+{ test -x "$server" || chmod u+x "$server"; } &&
 python -m backend.model
 ```
 
@@ -277,7 +293,11 @@ Run from the repository root with `.venv` active and Pana stopped. In PowerShell
 | TypeScript check followed by a Vite production build | `npm --prefix frontend run build` |
 | Imported PDFs and passage locations | `python scripts/verify.py` |
 | Local files, database and ports | `python scripts/doctor.py` |
+| Browser journey with fictional records, including citations, keyboard focus and saved notes | `python scripts/browser.py` |
+| Same browser journey with Qwen and cancellation checks | `python scripts/browser.py --real` |
 | Real model startup and evidence selection | `python -m backend.model` |
+
+Browser checks use Chrome on Windows or Playwright Chromium on Linux and macOS. Install the browser before going offline. The fixture creates a disposable database. The default check uses a model double. Use the real-model check separately with Pana stopped.
 
 ## Troubleshooting
 
@@ -299,7 +319,8 @@ Run from the repository root with `.venv` active and Pana stopped. In PowerShell
 
 - Only the supplied synthetic PDFs have reviewed passage locations. Check the original PDF for layout, table context or extraction errors.
 - The model can misinterpret ambiguous questions or miss relevant evidence. A verified quotation may still be incomplete.
-- Local inference speed varies by hardware. Pana handles one model request at a time.
+- Qwen processes one generation at a time. The first semantic search may need to embed the local collection. Compound requests can take several model calls.
+- Conversation context is limited. Check the subject and date after switching topics. Some answers repeat chart wording or omit a relevant detail.
 - Pana has no login and does not encrypt its database. Anyone with file access can read records, saved questions and earlier note revisions. Use synthetic data only.
 - Pana has not been clinically validated and cannot replace professional medical advice.
 

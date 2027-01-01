@@ -50,6 +50,23 @@ def prepare():
     run(npm, "--prefix", "frontend", "run", "build")
 
 
+def install_windows_runtime(archive, directory):
+    """Restore missing files from the verified zip without rewriting shared files."""
+    directory.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(archive) as runtime:
+        for entry in runtime.infolist():
+            name = entry.filename
+            if Path(name).name != name or not (
+                name == "llama-server.exe" or name.endswith(".dll")
+            ):
+                continue
+            destination = directory / name
+            if destination.exists():
+                continue
+            with runtime.open(entry) as src, destination.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+
+
 def assets():
     from backend.model import CONFIG, HASH, HOME, SERVER, WEIGHT, checksum
     from backend.semantic import DIGEST, WEIGHTS
@@ -99,18 +116,16 @@ def assets():
         if WIN
         else "933075d95c12d31442211819f5a253c9f632c3c3e09b6c02cf5f9df551cf4113",
     )
-    if not SERVER.exists():
-        if WIN:
-            with zipfile.ZipFile(archive) as z:
-                z.extractall(SERVER.parent)
-        else:
-            with tarfile.open(archive) as t:
-                t.extractall(HOME / "runtime", filter="data")
-            shutil.copytree(
-                next((HOME / "runtime").rglob("llama-server")).parent,
-                SERVER.parent,
-                dirs_exist_ok=True,
-            )
+    if WIN:
+        install_windows_runtime(archive, SERVER.parent)
+    elif not SERVER.exists():
+        with tarfile.open(archive) as t:
+            t.extractall(HOME / "runtime", filter="data")
+        shutil.copytree(
+            next((HOME / "runtime").rglob("llama-server")).parent,
+            SERVER.parent,
+            dirs_exist_ok=True,
+        )
     if not SERVER.is_file():
         sys.exit("Missing llama-server after unpacking.")
 
