@@ -17,6 +17,7 @@ from .db import CASE, connection, epoch
 from .evidence import display, followup, sources
 from .ingest import normalize, sha
 from .model import URL, Model, ModelError
+from .semantic import VectorIndex
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,11 +55,13 @@ class RequestSelector:
                     task.cancel()
             await asyncio.gather(generation, disconnect, return_exceptions=True)
 
-    def completion(self, payload):
+    def completion(self, payload, timeout=100):
         try:
-            return asyncio.run_coroutine_threadsafe(
-                self.post(payload), self.loop
-            ).result()
+            future = asyncio.run_coroutine_threadsafe(self.post(payload), self.loop)
+            return future.result(timeout=timeout)
+        except TimeoutError:
+            future.cancel()
+            raise ModelError("timeout") from None
         except CancelledError:
             raise ModelError("cancelled") from None
 
@@ -72,10 +75,14 @@ def create_app(path=None, model=None, demo=False, port=8000):
     @asynccontextmanager
     async def lifespan(app):
         async with httpx.AsyncClient(
-            base_url=URL, timeout=100, trust_env=False, follow_redirects=False
+            base_url=URL, timeout=630, trust_env=False, follow_redirects=False
         ) as client:
             app.state.client = client
-            yield
+            app.state.vectors = VectorIndex()
+            try:
+                yield
+            finally:
+                await asyncio.to_thread(app.state.vectors.close)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     host = f"127.0.0.1:{port}"
@@ -234,6 +241,12 @@ def create_app(path=None, model=None, demo=False, port=8000):
                 )
             )
 
+    @app.get("/api/reader")
+    def reader():
+        from .assistant import BUILD
+
+        return {"build": BUILD}
+
     @app.post("/api/ask")
     async def ask(data: t.Ask, request: Request) -> t.Answer:
         start = perf_counter()
@@ -248,9 +261,19 @@ def create_app(path=None, model=None, demo=False, port=8000):
             selector = model
             if isinstance(model, Model) and hasattr(app.state, "client"):
                 selector = RequestSelector(model, request, app.state.client)
-            result = await asyncio.to_thread(answer, data.question, selector, path)
+                selector.vectors = app.state.vectors
+            if data.assistant:
+                from .assistant import respond
+
+                result = await asyncio.to_thread(respond, data, selector, path)
+            else:
+                result = await asyncio.to_thread(answer, data.question, selector, path)
             request.state.pipeline_ms = (perf_counter() - start) * 1000
             return result
+        except ModelError as exc:
+            if str(exc) == "cancelled":
+                raise HTTPException(499, "Request cancelled.") from None
+            raise HTTPException(503, "The local model could not respond.") from None
         except Changed:
             raise HTTPException(
                 409, "Your history changed. Check your records again."

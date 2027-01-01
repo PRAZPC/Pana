@@ -44,12 +44,15 @@ def prepare():
     )
     run(PY, __file__, "assets")
     npm = shutil.which("npm.cmd" if WIN else "npm")
-    run(npm, "--prefix", "frontend", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+    run(
+        npm, "--prefix", "frontend", "ci", "--ignore-scripts", "--no-audit", "--no-fund"
+    )
     run(npm, "--prefix", "frontend", "run", "build")
 
 
 def assets():
     from backend.model import CONFIG, HASH, HOME, SERVER, WEIGHT, checksum
+    from backend.semantic import DIGEST, WEIGHTS
 
     HOME.mkdir(exist_ok=True, parents=True)
 
@@ -59,7 +62,19 @@ def assets():
                 sys.exit("Checksum mismatch. Move the damaged file aside: " + path.name)
             return
         temp = path.with_suffix(".part")
-        run("curl", "-fL", "--retry", "3", "-o", str(temp), url)
+        run(
+            "curl",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "-fL",
+            "--retry",
+            "3",
+            "-o",
+            str(temp),
+            url,
+        )
         if checksum(temp) != digest:
             sys.exit("Download checksum mismatch. Check connection.")
         temp.rename(path)
@@ -68,6 +83,12 @@ def assets():
         CONFIG.url,
         WEIGHT,
         HASH,
+    )
+    fetch(
+        "https://huggingface.co/second-state/All-MiniLM-L6-v2-Embedding-GGUF/resolve/"
+        "544f204f2eaa2d71361ffc74d6df7170285b286a/" + WEIGHTS.name,
+        WEIGHTS,
+        DIGEST,
     )
     archive = HOME / ("runtime.zip" if WIN else "runtime.tar.gz")
     fetch(

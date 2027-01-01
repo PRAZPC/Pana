@@ -118,6 +118,8 @@ class Reading:
 
     @property
     def text(self):
+        if not self.unit:
+            return self.value + " (unit not stated)"
         return self.value + ("" if self.unit == "%" else " ") + self.unit
 
 
@@ -150,7 +152,9 @@ def readings(s, subject):
         units = re.search(r"\b(?:mm\s*hg|kpa)\b", text, re.I)
         if not units:
             return ()
-        unit = "mmHg" if has("hg", units[0]) else units[0]
+        # A unit printed beside one result does not automatically
+        # qualify every other ratio in the excerpt.
+        header_unit = re.match(r"\s*\(\s*(mm\s*hg|kpa)\s*\)", text[field.end() :], re.I)
         # Tables place both observation labels before both values. A second
         # column in a comparison table is not a repeat reading on the visit date.
         head = text[: field.start()]
@@ -189,6 +193,11 @@ def readings(s, subject):
             )
             if hospital and len(out) < 2:
                 mark = ("admission", "discharge")[len(out)]
+            explicit = re.match(r"\s*(mm\s*hg|kpa)\b", text[m.end() :], re.I)
+            unit_match = explicit or header_unit
+            unit = ""
+            if unit_match:
+                unit = "mmHg" if has("hg", unit_match[1]) else "kPa"
             out.append(Reading(s, m[1] + "/" + m[2], unit, mark))
         if column is not None:
             return tuple(out[column : column + 1])
@@ -315,6 +324,8 @@ def describe(series, subject):
             )
         return f"Your {subject} was {b.text} on {last}."
     lead = f"{subject} went from {a.text} on {first} to {b.text} on {last}."
+    if not a.unit or not b.unit:
+        return f"{first}: {a.text}. {last}: {b.text}. I couldn’t verify matching units."
     if a.unit != b.unit:
         return f"{first}: {a.text}. {last}: {b.text}. The units differ."
     if subject == "Blood pressure":

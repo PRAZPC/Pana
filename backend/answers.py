@@ -4,6 +4,7 @@ import unicodedata
 from dataclasses import asdict
 from datetime import date
 
+from .bundles import grouped
 from .db import CASE, connection, epoch
 from .direct import (
     Brief,
@@ -14,6 +15,7 @@ from .direct import (
     strip_lookup,
 )
 from .discovery import COURSE, PROCEDURE, narrative, purpose
+from .events import events, resolve
 from .evidence import followup, has, linked, sources, trend
 from .grounded import as_sentence, focused
 from .model import Alternatives, ModelError
@@ -522,13 +524,7 @@ def finish_lookup(a, request, rows):
     return Brief("From your records", text, [s]).output()
 
 
-def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None):
-    """Keep the selector bounded to one call. Validate again after composition."""
-    q = " ".join(unicodedata.normalize("NFKC", q).split())
-    if blocked(q):
-        return missing("a matching entry").output()
-    factual = split_request(q)
-    request = interpret(factual or q)
+def requires_decision(request):
     ask = request.question
     # Asking what a source lists as possible is distinct from asking for a diagnosis.
     information = has(POSSIBLE, ask) and not has(
@@ -546,6 +542,19 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
             )
         )
     ):
+        return True
+    return False
+
+
+def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None):
+    """Keep the selector bounded to one call. Validate again after composition."""
+    q = " ".join(unicodedata.normalize("NFKC", q).split())
+    if blocked(q):
+        return missing("a matching entry").output()
+    factual = split_request(q)
+    request = interpret(factual or q)
+    ask = request.question
+    if requires_decision(request):
         return decision()
     if (
         request.ambiguous
@@ -572,6 +581,8 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
             ask,
         )
     ):
+        if profile is not None:
+            profile["resolved_by"] = "ambiguous"
         return Brief(
             "Which record?",
             "Which test, symptom or visit do you mean?",
@@ -593,7 +604,9 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
         rows = list(sources(db))
         count = db.execute("SELECT count(*) FROM passages").fetchone()[0]
         try:
-            index = [s for s in page_sources(db) if not s.is_heading]
+            page_rows = list(page_sources(db))
+            index = [s for s in page_rows if not s.is_heading]
+            bundles = events(db, page_rows) if reconcile else []
         except InvalidPage:
             index = None
         if index is None or count != sum(bool(s.doc) for s in rows):
@@ -631,6 +644,8 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
                 for s, text in options
             }.values()
         )
+        if profile is not None and len(options) > 1:
+            profile["alternatives"] = len(options)
         if len(options) == 1 or baseline:
             return options[0]
         # Only same-subject clauses are offered. Keep the full original for the reader.
@@ -647,11 +662,23 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
 
     try:
         notes = [s for s in rows if s.note]
-        result = contextual(request, index + notes) if reconcile else None
+        result = (
+            grouped(request, page_rows)
+            if reconcile and not factual and not has(EXACT, q)
+            else None
+        )
+        if reconcile and not result and not factual and not has(EXACT, q):
+            result = resolve(
+                request, bundles, page_rows, infer if not baseline else None
+            )
+        if reconcile and not result:
+            result = contextual(request, index + notes)
         scoped = result is not None
         if reconcile and not result:
             result = compare_table(request, index)
+        strategy = "scoped" if scoped else "table"
         if reconcile and not result:
+            strategy = "focused"
             result = focused(request, index + notes, None if baseline else infer)
         if (
             reconcile
@@ -681,6 +708,7 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
             # structured responses ahead of the more expensive general search.
             event_query = purpose(request) in (COURSE, PROCEDURE)
             if result is None and not event_query:
+                strategy = "fields"
                 result = compose(request, structured, choose)
             if (
                 (result is None or result.outcome in ("unknown", "partial"))
@@ -707,6 +735,7 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
             ):
                 alternative = compose(request, structured, lambda options: options[0])
                 if covers_request(request, alternative, structured):
+                    strategy = "fields"
                     result = alternative
 
     except ModelError as e:
@@ -717,6 +746,8 @@ def answer(q, model, path=None, baseline=False, *, reconcile=True, profile=None)
             error=str(e),
         )
     if result:
+        if profile is not None:
+            profile["resolved_by"] = strategy
         a = result.output()
     else:
         candidates = lookup_rows(request, rows, index) if reconcile else rows

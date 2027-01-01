@@ -51,7 +51,9 @@ def main():
         )
         if m.status() != "ready":
             print(
-                "AI unavailable. Stop Pana, run scripts/doctor.py, close memory-heavy apps and retry. Browsing and lists still work."
+                f"{CONFIG.name} unavailable ({m.state}). Stop Pana and run scripts/doctor.py. "
+                "If assets are missing, run setup.py assets online with the same profile. "
+                "No fallback was started. Browsing and lists still work."
             )
         uvicorn.run(
             create_app(path, m, args.demo),

@@ -239,6 +239,10 @@ def measurement(req, docs, subject):
         for point in series:
             prefix = point.qualifier + " " if point.qualifier else ""
             a.add(point.source, f"{day(point.date)} · {prefix}{point.text}")
+        # Identical details from overlapping passages are displayed once.
+        # Keep both endpoints, without orphan citations for suppressed copies.
+        displayed = set(a.lead_refs) | {item["source"] for item in a.details}
+        a.rows = [row for row in a.rows if row.id in displayed]
     if many and (
         subject == "LDL" or has("better|worse|improv|control|doing|how (?:is|are)", q)
     ):

@@ -47,6 +47,13 @@ export type Status = {
   appointment: { date: string; source: Source } | null;
 };
 export type Answer = {
+  context_scope?: string;
+  mode?: string;
+  parts?: { text: string; links: string[]; origin?: "qwen" | "verified" }[];
+  condition?: string;
+  choices?: string[];
+  request_id?: string;
+  error?: string | null;
   outcome?:
     | "supported"
     | "comparison"

@@ -10,7 +10,7 @@ import {
   type Status,
 } from "./api";
 import { Reader, Cite, Icon } from "./shared";
-import { Ask, Result } from "./Ask";
+import { Ask, Result, type Turn } from "./Ask";
 import mark from "./assets/pana-mark.svg";
 const tabs = ["Ask", "My history", "Visit list"];
 const categories = [
@@ -42,6 +42,7 @@ function revealField(field: EventTarget) {
 }
 
 export function App() {
+  const [wholeLibrary, setWholeLibrary] = useState(false);
   const [tab, setTab] = useState(0),
     [status, setStatus] = useState<Status>(),
     [docs, setDocs] = useState<Doc[]>([]),
@@ -61,6 +62,7 @@ export function App() {
   const [draft, setDraft] = useState(""),
     [saved, setSaved] = useState(false),
     [excluded, exclude] = useState<number[]>([]);
+  const [turns, setTurns] = useState<Turn[]>([]);
   const request = useRef(0);
   const pending = useRef<AbortController | null>(null);
   const [deletion, confirmDeletion] = useState<{
@@ -75,11 +77,12 @@ export function App() {
   function fail(e: unknown) {
     error(e instanceof Error ? e.message : "Please try again.");
   }
-  function invalidate() {
+  function invalidate(clear = true) {
     request.current++;
     pending.current?.abort();
     pending.current = null;
     show(undefined);
+    if (clear) setTurns([]);
     setBusy(false);
   }
   async function refresh(loadDocs = true) {
@@ -130,16 +133,32 @@ export function App() {
   function open(s?: Source) {
     read(s ?? null);
   }
-  async function ask(raw: string, item?: Question) {
+  async function ask(
+    raw: string,
+    item?: Question,
+    follow = false,
+    retry = false,
+  ) {
     const q = raw.trim();
     if (pending.current || saving) return;
     if (!q) {
       error("Write a question or choose one below.");
       return;
     }
+    const context = retry
+      ? turns
+      : follow && answer
+        ? [...turns, { q: last, answer }]
+        : [];
+    setTurns(context);
     const id = ++request.current;
     pending.current = new AbortController();
-    go(0);
+    if (!context.length) go(0);
+    else {
+      setTab(0);
+      message("");
+      error("");
+    }
     show(undefined);
     setBusy(true);
     setLast(q);
@@ -150,12 +169,25 @@ export function App() {
       const a = await api<Answer>(
         "ask",
         "POST",
-        { question: q },
+        {
+          question: q,
+          assistant: true,
+          whole_library: wholeLibrary,
+          history: context.slice(-24).map((t) => t.q),
+          prior_sources: context
+            .slice(-24)
+            .map(({ answer }) =>
+              (answer.lead_sources ?? answer.sources.map((s) => s.id)).slice(
+                0,
+                24,
+              ),
+            ),
+        },
         pending.current.signal,
       );
       if (id === request.current) {
         show(a);
-        setDraft(item?.text || a.suggested_question);
+        setDraft(item?.text || a.suggested_question || q);
       }
     } catch (e) {
       if (id === request.current) fail(e);
@@ -320,7 +352,9 @@ export function App() {
             tab === 0 &&
             (answer ? (
               <Result
-                askAgain={(value) => ask(value)}
+                turns={turns}
+                askAgain={(value) => ask(value, undefined, true)}
+                retry={() => ask(last, review, false, true)}
                 answer={answer}
                 q={last}
                 open={open}
@@ -345,17 +379,26 @@ export function App() {
               />
             ) : (
               <Ask
+                wholeLibrary={wholeLibrary}
+                changeScope={setWholeLibrary}
+                turns={turns}
+                edit={editNote}
+                reset={() => {
+                  invalidate();
+                  type("");
+                  go(0);
+                }}
                 status={status}
                 count={docs.length}
                 saved={questions.length}
                 input={input}
                 type={type}
-                ask={ask}
+                ask={(value) => ask(value, undefined, false, turns.length > 0)}
                 visit={() => go(2)}
                 open={open}
                 busy={busy}
                 stop={() => {
-                  invalidate();
+                  invalidate(false);
                   message(
                     "Stopped waiting. The local check may still be finishing.",
                   );

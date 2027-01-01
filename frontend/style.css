@@ -764,3 +764,9 @@ button.danger:hover:enabled {
 .field-values dd {
   margin: 0;
 }
+
+.thread {max-width:48rem;margin:1rem 0;overflow-wrap:anywhere}
+.thread details {padding:.6rem 1rem;border-left:3px solid #94b4a9;background:#eff5ef}
+.thread summary{cursor:pointer;font-weight:600}
+.result .lead{overflow-wrap:anywhere}
+.ask-more input{min-width:0}
