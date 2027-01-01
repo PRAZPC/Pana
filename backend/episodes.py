@@ -10,7 +10,7 @@ from .retrieval import decision_text
 
 PRESENTATION = r"^(?:reason for (?:visit|admission)|why (?:he|she|they|the patient) (?:came in|presented)|presenting complaints?|history|symptoms|clinical history|history of present illness|complaints?|presentation|subjective)$"
 OBSERVATION = r"^(?:assessment|diagnos[ie]s|impression|findings|clinical course|hospital stay|progress|checks? today)$"
-SYNOPSIS = r"\b(?:summari[sz]\w*|overview|recap|summary|main points?|everything|over that period)\b"
+SYNOPSIS = r"\b(?:summari[sz]\w*|overview|recap|summary|main points?|everything|over that period|(?:walk|talk|take) me through|(?:full|detailed|complete) (?:account|picture|description))\b"
 FIRST = r"\b(?:first|initial|earliest|original)\b(?! (?:few |several |\d+ )?(?:hours?|days?|weeks?|months?|years?|doses?)\b)"
 LAST = r"\b(?:final|latest|most recent|last (?:(?:clinic|hospital|medical|outpatient) )?(?:appointment|visit|check|entry|note|record|consultation))\b"
 BROAD = r"\b(?:symptoms?|experienc\w*|feel\w*|noticed?|improv\w*|wors\w*|recover\w*|bother\w*|problems?|complaints?|warn\w*|effects?|settled|better|worse)\b"
@@ -75,6 +75,30 @@ def pack(data, selector, pool, turns):
         )
     ):
         return []
+    # Apply source scope before ranking or following earlier evidence. A
+    # direction in a plan cannot establish a reported experience.
+    from .context_plan import named_encounter, spans_visits
+
+    if not months(q) and not spans_visits(q) and not preparation(q):
+        encounter = named_encounter(q, valid)
+        if encounter:
+            valid = [g for g in valid if (g.first.doc, g.first.date) == encounter]
+    history_request = (
+        has(r"\b(?:i|me|my)\b", q)
+        and has(
+            r"\b(?:was|were|had|did|felt|reported|described|noticed|experienced|happened)\b",
+            q,
+        )
+        and not has(CONTEXT, q)
+        and not has(
+            r"\b(?:told|asked|given|recommended|advi\w*|warn\w*|instructions?|guidance|plan|supposed|should|must|allowed|prescri\w*|next|avoid|help|seek)\b",
+            q,
+        )
+    )
+    if history_request:
+        valid = [g for g in valid if not instruction(g)]
+        if not valid:
+            return []
     prior = unique(g for turn in turns[-2:] for g in turn if g in valid)
     last = [g for g in (turns[-1] if turns else []) if g in valid]
     prior = last or prior

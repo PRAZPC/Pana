@@ -21,7 +21,7 @@ The supplied map covers 53 reviewed passages. Reader can also search the extract
 
 1. **Find the evidence.** Reader combines word matches, dates and section information with a local MiniLM embedding model. It compares 384-dimensional vectors in an in-memory SQLite index. The index is rebuilt as needed and is separate from your saved notebook.
 2. **Interpret the conversation.** The browser sends up to 24 recent questions and their source identifiers. Reader looks up the current evidence again. Previous generated answers do not become facts. Select **New question** to start a separate thread.
-3. **Write and check the answer.** Qwen can select evidence and write patient-facing sentences. Reader checks claims against the cited text, including numbers, time, attribution and negation. If a draft fails, it can request one independent generation from the evidence. Unsupported wording is replaced with record-based text or an uncertainty message. The application handles arithmetic, exact lookups and treatment decision boundaries.
+3. **Write and check the answer.** Qwen can select evidence and compose sentences. For short observations, Reader limits the first draft’s vocabulary to words from each passage and a small set of grammatical alternatives. Qwen can connect two related observations. Reader checks each clause against its own source, including numbers, time, attribution and negation. If a draft fails, Reader can request one independent generation from the evidence. Unsupported wording is replaced with record-based text or an uncertainty message. The application handles arithmetic, exact lookups and treatment decision boundaries.
 4. **Inspect the result.** Open a citation to see the highlighted excerpt. When available, expand **How this answer was written** for sentence attribution. A separate caveat or date heading can come from the application.
 
 **Use full records instead** selects a different context strategy. Long collections may still require focused search. It can take longer and may miss details. Neither mode sends records to an external model.
@@ -321,6 +321,7 @@ Browser checks use Chrome on Windows or Playwright Chromium on Linux and macOS. 
 - The model can misinterpret ambiguous questions or miss relevant evidence. A verified quotation may still be incomplete.
 - Qwen processes one generation at a time. The first semantic search may need to embed the local collection. Compound requests can take several model calls.
 - Conversation context is limited. Check the subject and date after switching topics. Some answers repeat chart wording or omit a relevant detail.
+- An explicit topic change starts a fresh search within the thread. When returning to an earlier subject, name the subject and visit if possible. Reader may ask for clarification when several encounters share a heading.
 - Pana has no login and does not encrypt its database. Anyone with file access can read records, saved questions and earlier note revisions. Use synthetic data only.
 - Pana has not been clinically validated and cannot replace professional medical advice.
 

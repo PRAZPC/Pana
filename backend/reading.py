@@ -468,6 +468,16 @@ def review(data, selector, pool, turns, applicable):
     report = reported_followup(q, turns, applicable)
     if report:
         return report
+    if (
+        data.history
+        and (not turns or not turns[-1])
+        and has(
+            r"\b(?:this|that|these|those|it)\s+(?:prove|establish|demonstrate)\b", q
+        )
+    ):
+        # An unanswered turn supplies no premise for an inference. Do not
+        # substitute an older episode just because it has more observations.
+        return Reading([])
     if has(
         r"\b(?:summari[sz]\w*|summary|overview|timeline|chronolog\w*|journey|recap)\b",
         q,
@@ -522,9 +532,12 @@ def review(data, selector, pool, turns, applicable):
             r"\b(?:prescribed|supply|refill|strength|amount|brand|how often|instruction\w*|schedule|allerg\w*|stopped|changed)\b",
             q,
         )
-        and has(
-            r"\b(?:symptom\w*|experience\w*|feel\w*|felt|notic\w*|trouble|difficult\w*|confus\w*|remember\w*|issue\w*|problem\w*|reaction\w*|side effects?|bother\w*|after|while|during|days|weeks)\b",
-            q,
+        and (
+            has(
+                r"\b(?:symptom\w*|experience\w*|feel\w*|felt|notic\w*|trouble|difficult\w*|confus\w*|remember\w*|issue\w*|problem\w*|reaction\w*|side effects?|bother\w*|after|while|during|days|weeks)\b",
+                q,
+            )
+            or has(r"\b(?:did i (?:say|report|tell|describe|mention)|i reported)\b", q)
         )
     )
     compound = len(clauses(q)) > 1 and not has(RESERVED, q)

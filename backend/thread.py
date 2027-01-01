@@ -14,6 +14,10 @@ RETURN = r"\b(back to|return(?:ing)? to|revisit\w*|switch(?:ing)? back|earlier t
 FRAME = keys(
     "higher lower earlier compare return back result test reading value range difference percentage change increase decrease outside inside within first second again before after topic question about"
 )
+TOPIC_SWITCH = re.compile(
+    r"^\s*(?:(?:switching|changing) (?:the )?(?:topics?|subjects?)|(?:a )?(?:new|different|unrelated) (?:topic|question))\b",
+    re.I,
+)
 
 
 def topics(turns):
@@ -111,12 +115,29 @@ def focus(data, pool, selector):
             )
         )
 
+    # An explicit switch starts a fresh evidence search. Preserve the visible
+    # conversation and the original question for later returns to this topic.
+    if not source_request(q) and TOPIC_SWITCH.match(q):
+        return window([]), False
+    returning = has(RETURN, q)
+    if not returning and not source_request(q):
+        # Maintain an explicit topic boundary on subsequent turns too.
+        # A later return request can still inspect the full supplied history.
+        start = max(
+            (
+                i
+                for i, earlier in enumerate(data.history)
+                if TOPIC_SWITCH.match(earlier)
+            ),
+            default=0,
+        )
+        if start:
+            data = window(range(start, len(data.history)))
     recent = window(range(max(0, len(data.history) - 3), len(data.history)))
     if len(data.history) < 2 or source_request(q):
         return recent, False
     turns = live_turns(data.history, data.prior_sources, pool)
     groups = topics(turns)
-    returning = has(RETURN, q)
     if not groups:
         return recent, bool(returning)
     from .grounding import best_labels

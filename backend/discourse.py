@@ -178,8 +178,8 @@ def sentence_rule(g, capital):
     )
 
 
-def vocabulary(g, index):
-    """A small per-claim vocabulary for an independent second generation.
+def vocabulary(g, index, *, compact=False):
+    """Bind content words to one observation, including on the first pass.
 
     The model chooses word order, tense, subject and phrasing. This cannot
     establish support (even a permutation of source words may be false).
@@ -195,17 +195,39 @@ def vocabulary(g, index):
     terms.add(words[0][0].lower() + words[0][1:])
     terms.update(PAST[w.lower()] for w in words if w.lower() in PAST)
     if has(r"^(?:says|reports) (?:he|she) ", source):
-        terms.update("you get got have".split())
-    terms.update(
-        "a an the your you that it had were was did felt reported having".split()
-    )
+        terms.update("you your get got have had".split())
+    if not compact:
+        terms.update(
+            "a an the your you that it had were was did felt reported having".split()
+        )
+    elif has(r"\b(?:is|are|was|were|his|her)\b|\d", source):
+        terms.update("your were was".split())
     if getattr(g, "role", "").startswith("status"):
-        terms.update("this symptom problem issue".split())
+        terms.update("this symptom problem issue it had was".split())
         terms.update(re.findall(r"[a-zA-Z]+", g.subject.lower()))
     alternatives = " | ".join(json.dumps(t) for t in sorted(terms))
     return (
         f'term{index} (" " term{index}){{0,{len(words) + 7}}}',
         f"term{index} ::= {alternatives}",
+    )
+
+
+def coordinate(a, b):
+    """Offer a joint sentence only for short affirmative peer observations."""
+    return (
+        a.first.doc
+        and (a.first.doc, a.first.date, a.first.section)
+        == (b.first.doc, b.first.date, b.first.section)
+        and all(
+            getattr(g, "role", "observation") == "observation"
+            and len(g.text.split()) <= 10
+            and not instruction(g)
+            and not has(
+                r"\b(?:no|never|not|denies|denied|without|only|if|unless|possible|may|might|or|and|but|since|after|before|reports|says)\b|[,;]",
+                g.text,
+            )
+            for g in (a, b)
+        )
     )
 
 
@@ -234,15 +256,41 @@ def generate(data, selector, items, *, anchored=False):
         a, b = pair
         order = [i for i in order if i not in pair]
         lines.append(json.dumps(f"[{a},{b}] ") + " opening earlier bridge later end")
-    lines.extend(json.dumps(f"[{i}] ") + f" fact{i}" for i in order)
+    # Let the model choose between separate sentences and a conjunction.
+    # Neither form may skip an ID or borrow words from its neighbour.
+    joined_rules = []
+    for i in order:
+        if joined_rules and i == joined_rules[-1][0]:
+            continue
+        line = json.dumps(f"[{i}] ") + f" fact{i}"
+        if not anchored and not pair and i < len(items):
+            left, right = items[i - 1 : i + 1]
+            if (
+                coordinate(left, right)
+                and vocabulary(left, i)
+                and vocabulary(right, i + 1)
+            ):
+                separate = (
+                    line + r' "\n" ' + json.dumps(f"[{i + 1}] ") + f" fact{i + 1}"
+                )
+                combined = (
+                    json.dumps(f"[{i},{i + 1}] ")
+                    + f' clause{i} ", and " next{i + 1} "."'
+                )
+                line = f"({separate} | {combined})"
+                joined_rules.append((i + 1, sentence_rule(right, False)))
+        lines.append(line)
     grammar = "root ::= " + r' "\n" '.join(lines) + "\n"
     if pair:
         early, late = (month_label(items[i - 1]) for i in pair)
         grammar += f'opening ::= "In {early}, " | "During {early}, "\n'
         grammar += f'bridge ::= ", and in {late}, " | ", while in {late}, " | ". In {late}, "\n'
         for name, index in (("earlier", a), ("later", b)):
+            source = items[index - 1]
+            bound = vocabulary(source, index, compact=True)
+            expr, definition = bound or ("word{2,180}", "")
             grammar += (
-                f"{name} ::= {sentence_rule(items[index - 1], False)} word{{2,180}}\n"
+                f"{name} ::= {sentence_rule(source, False)} {expr}\n{definition}\n"
             )
         grammar += 'end ::= "."\n'
     for i in order:
@@ -254,17 +302,22 @@ def generate(data, selector, items, *, anchored=False):
             len(g.text) + (64 if getattr(g, "role", "").startswith("status") else 24),
         )
         starter = sentence_rule(g, True)
-        if anchored and has(r"^\w+ing\b", g.text):
+        if has(r"^\w+ing\b", g.text):
             starter = '("You reported " | "You were " | "You noticed ")'
         if i < len(items) and getattr(items[i], "role", "").startswith("status"):
             # Keep the experience as subject, not the interval it happened in.
             starter = (
                 '("You experienced " | "You had " | "You reported " | "You noticed ")'
             )
-        allowed = vocabulary(g, i) if anchored else None
+        allowed = vocabulary(g, i, compact=not anchored)
         if allowed:
             expr, rule = allowed
-            grammar += f'fact{i} ::= {starter} {expr} "."\n{rule}\n'
+            grammar += (
+                f'fact{i} ::= clause{i} "."\nclause{i} ::= {starter} {expr}\n{rule}\n'
+            )
+            for index, lower in joined_rules:
+                if index == i:
+                    grammar += f"next{i} ::= {lower} {expr}\n"
         else:
             grammar += f'fact{i} ::= {starter} word{{2,{limit}}} "."\n'
     # A bare "." followed by any digit also admits numbered lists in a
@@ -300,28 +353,22 @@ def generate(data, selector, items, *, anchored=False):
             ],
             grammar,
         )
+    # Keep history out of the factual vocabulary. Explain relationships in the
+    # record, never use an assumption from the question as a connecting fact.
     context = (
-        prompt(data, items, writing=True)
-        + "\n"
-        + (f"Compare entries {a} and {b} first. " if pair else "")
-        + "Use the facts to answer in full. Preserve the meaning and every qualifier. "
-        "Write in the past tense. Express each fact once, then end the sentence with a period. No lists. "
-        "Preserve qualifiers and negative findings. Keep original medical terms and the order of details. "
-        "Do not introduce any timing or diagnosis from a question. Only use dates supplied by the format. "
-        "Reported speech remains reported speech. Never infer a cause or a current state."
+        (f"Contrast observations {a} and {b} first. " if pair else "")
+        + (
+            "Connect related details in one sentence using both IDs. "
+            if joined_rules
+            else ""
+        )
+        + "Use the question for focus only. Each numbered sentence draws from "
+        "its own observation. Keep the recorded order of details and all parts "
+        "of each statement. Preserve reported speech. For linked updates, "
+        "describe what happened to the preceding issue. Visit numbers are "
+        "only for ordering. The screen already shows dates.\n"
+        + prompt(data, items, writing=True)
     )
-    if any(getattr(g, "role", "observation") != "observation" for g in items):
-        context += (
-            " These are separate events and their updates. State each event using the exact recorded time phrase. "
-            "Do not insert words into the timing. In an update, describe the issue named in update_at_review_for. "
-            "The update applies to that issue, not to the patient as a whole. Do not add explanations."
-        )
-    if any(has(r"^(?:says|reports) (?:he|she) ", g.text) for g in items):
-        context += (
-            " Keep the original conjunctions. Do not turn a circumstance into a cause."
-        )
-    if any(has(r"\b(?:or|and)\b", g.text) for g in items):
-        context += " Keep all parts of each coordinated statement, even if only one was asked about."
     return complete(
         selector,
         [dict(role="system", content=SYSTEM), dict(role="user", content=context)],
