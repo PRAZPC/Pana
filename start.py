@@ -37,7 +37,7 @@ def main():
     try:
         t = time.perf_counter()
         if not args.no_model:
-            print(f"Checking local model {CONFIG.name}…", flush=True)
+            print(f"Checking local model {CONFIG.name}...", flush=True)
             try:
                 m.start()
             except OSError:
@@ -46,12 +46,14 @@ def main():
                 )
                 m.state = "unavailable"
         print(
-            f"Model {m.status()} after {time.perf_counter() - t:.1f}s. Open http://127.0.0.1:8000 · Ctrl+C to stop.",
+            f"Model {m.status()} after {time.perf_counter() - t:.1f}s. Open http://127.0.0.1:8000 - Ctrl+C to stop.",
             flush=True,
         )
         if m.status() != "ready":
             print(
-                "AI unavailable. Stop Pana, run scripts/doctor.py, close memory-heavy apps and retry. Browsing and lists still work."
+                f"{CONFIG.name} unavailable ({m.state}). Stop Pana and run scripts/doctor.py. "
+                "If assets are missing, run setup.py assets online with the same profile. "
+                "No fallback was started. Browsing and lists still work."
             )
         uvicorn.run(
             create_app(path, m, args.demo),

@@ -111,13 +111,14 @@ def check(args, db, model):
                     )
 
             page.add_init_script("""new MutationObserver(() => {
-              if (document.querySelector('.question') && !window.rendered)
+              if (document.querySelector('h1.message-user') && !window.rendered)
                 window.rendered = performance.now()
-              else if (!document.querySelector('.question')) window.rendered = 0
+              else if (!document.querySelector('h1.message-user')) window.rendered = 0
             }).observe(document,{subtree:true,childList:true})""")
 
             def ask():
-                expect(page.locator(".question")).to_be_visible(timeout=110000)
+                expect(page.locator("h1.message-user")).to_be_visible(timeout=110000)
+                expect(page.locator(".lead[role=status]")).to_be_visible()
                 expect(page.locator(".citation").first).to_be_visible()
                 print(
                     "request_ms",
@@ -163,9 +164,10 @@ def check(args, db, model):
             # Chrome scrolls only the caret into view in a multiline field.
             for width, height in [(360, 800), (390, 844), (375, 667)]:
                 page.set_viewport_size({"width": width, "height": height})
-                page.get_by_role("button", name="Ask another question").focus()
-                page.evaluate("window.scrollTo(0, 0)")
-                for _ in range(5):
+                page.get_by_role("button", name="New question").focus()
+                save = page.get_by_role("button", name="Save for my visit")
+                # The number of citation buttons varies with the answer.
+                for _ in range(24):
                     page.keyboard.press("Tab")
                     page.wait_for_function(
                         """() => {
@@ -174,9 +176,11 @@ def check(args, db, model):
                     }""",
                         timeout=2000,
                     )
-                expect(
-                    page.get_by_role("button", name="Save for my visit")
-                ).to_be_focused()
+                    if save.evaluate("el => el === document.activeElement"):
+                        break
+                expect(save).to_be_focused()
+                page.keyboard.press("Tab")
+                expect(page.locator("#next-ask")).to_be_focused()
             page.set_viewport_size({"width": 1366, "height": 768})
             page.evaluate("window.scrollTo(0, 0)")
             page.locator(".citation").first.click()
@@ -283,7 +287,7 @@ def check(args, db, model):
                 expect(page.locator("#ask")).to_be_focused()
                 assert LOCK.acquire(timeout=3), "Cancelled request retained the slot"
                 LOCK.release()
-                expect(page.locator(".question")).to_have_count(0)
+                expect(page.locator("h1.message-user")).to_have_count(0)
                 print("Cancelled active request and released selector lock", flush=True)
             assert not outside and not errors, (outside, errors)
             print(

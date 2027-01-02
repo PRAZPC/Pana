@@ -7,7 +7,7 @@ from enum import StrEnum
 from functools import lru_cache
 
 from .evidence import Source, has
-from .retrieval import STOP, tokens, unsafe
+from .retrieval import STOP, decision_text, tokens, unsafe
 
 
 class State(StrEnum):
@@ -175,7 +175,7 @@ def interpret(q):
     )
     choice = has(
         r"\b(?:tak\w*|giv\w*|prescrib\w*|treat\w*|medic\w*|diagnos\w*|dos\w*|start\w*|stop\w*|quit\w*|pill\w*|drug\w*|tablet\w*|reduc\w*|increas\w*|target|goal|switch\w*|skip\w*)\b",
-        q,
+        decision_text(q),
     )
     direct = has(
         r"\b(?:what should (?:my|the) .{0,32}(?:target|goal)|what (?:will|might) happen to me|diagnose me|is this dangerous|predict my|what do you advise)\b",

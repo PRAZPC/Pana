@@ -427,3 +427,60 @@ test("one page groups its passages and keeps another document on that day distin
       .getAttribute("data-source"),
   ).toBe("s2");
 });
+
+test("prior replies stay readable while only questions and source references travel with a follow-up", async () => {
+  let turn = 0;
+  const log = await setup(async () =>
+    Response.json({
+      ...answer,
+      state: "supported",
+      lead: "Answer " + ++turn,
+      sources: [sources[0]],
+      lead_sources: ["s0"],
+      suggested_question: "",
+      uncertainty: "",
+    }),
+  );
+  click("What changed in the paper colour?");
+  await screen.findByText("Answer 1");
+  for (let i = 2; i <= 5; i++) {
+    fill(screen.getByRole("searchbox"), "Follow-up " + i);
+    click("Ask my records");
+    await screen.findByText("Answer " + i);
+  }
+  expect(screen.getAllByRole("button", { name: /View source/ })).toHaveLength(
+    5,
+  );
+  expect(screen.getByText("Answer 1").closest("details")).toBeNull();
+  const body = log.filter((x) => x.path === "ask").at(-1)!.body;
+  expect(body.history).toEqual(["What changed in the paper colour?", "Follow-up 2", "Follow-up 3", "Follow-up 4"]);
+  expect(body.prior_sources).toEqual([["s0"], ["s0"], ["s0"], ["s0"]]);
+  expect(JSON.stringify(body)).not.toContain("Answer 1");
+  click("New question");
+  expect(screen.queryByText("Answer 1")).toBeNull();
+  click("Where are my pencils?");
+  await screen.findByText("Answer 6");
+  expect(
+    log.filter((x) => x.path === "ask").at(-1)!.body.prior_sources,
+  ).toEqual([]);
+});
+
+test("an unknown answer invites a follow-up without automatically opening a doctor form", async () => {
+  await setup(async () =>
+    Response.json({
+      ...answer,
+      condition: "unknown",
+      state: "unclear",
+      lead: "Which month do you mean?",
+      sources: [],
+      suggested_question: "Paper?",
+      uncertainty: "",
+    }),
+  );
+  click("Where are my pencils?");
+  await screen.findByText("Which month do you mean?");
+  expect(screen.queryByText("Save for my visit")).toBeNull();
+  expect(screen.getByRole("searchbox")).toBeTruthy();
+  click("Add a question for my visit");
+  expect(screen.getByDisplayValue("Paper?")).toBeTruthy();
+});

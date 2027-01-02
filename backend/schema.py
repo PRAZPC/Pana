@@ -17,7 +17,15 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+SourceHint = Annotated[str, StringConstraints(min_length=1, max_length=160)]
+TurnHints = Annotated[list[SourceHint], Field(max_length=24)]
+
+
 class Ask(Input):
+    assistant: bool = False
+    whole_library: bool = False
+    history: list[Prompt] = Field(default_factory=list, max_length=24)
+    prior_sources: list[TurnHints] = Field(default_factory=list, max_length=24)
     question: Prompt
 
 
@@ -111,7 +119,20 @@ class Detail(BaseModel):
     source: str
 
 
+class Part(Input):
+    origin: Literal["qwen", "verified"] = "verified"
+    text: str
+    links: list[str]
+
+
 class Answer(BaseModel):
+    context_scope: str = ""
+    context_tokens: int = 0
+    condition: str = ""
+    choices: list[str] = Field(default_factory=list)
+    request_id: str = ""
+    parts: list[Part] = Field(default_factory=list)
+    mode: str = "verified"
     outcome: Literal[
         "supported",
         "comparison",

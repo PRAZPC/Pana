@@ -8,6 +8,7 @@ from functools import lru_cache
 from pypdf import PdfReader
 
 from .evidence import Source, has, label, sources
+from .geometry import Line, bindings
 from .ingest import display, normalize, sha
 
 VERSION = 1
@@ -19,25 +20,33 @@ class InvalidPage(ValueError):
     pass
 
 
-def layout(pdf, page, raw, text):
+def layout(pdf, page, raw, text, lines=None):
     # Never infer a position from PDF coordinates alone. Accept geometry only
     # when all glyph runs reconstruct the exact stored normalized page.
     cells = []
+    coords = []
+    reliable = True
     if pdf.startswith(b"%PDF-"):
 
         def collect(value, cm, tm, font, size):
+            nonlocal reliable
             if part := normalize(value):
+                if any(m[1] or m[2] or m[0] <= 0 or m[3] <= 0 for m in (cm, tm)):
+                    reliable = False
+                coords.append(tm[4] * cm[0] + tm[5] * cm[2] + cm[4])
                 y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
                 cells.append((part, round(y, 1), size))
 
         try:
-            PdfReader(io.BytesIO(pdf)).pages[page - 1].extract_text(
-                visitor_text=collect
-            )
+            source = PdfReader(io.BytesIO(pdf)).pages[page - 1]
+            if source.rotation:
+                reliable = False
+            source.extract_text(visitor_text=collect)
         except Exception:
             # Unsupported positioning operators still have a verified text layer.
             cells.clear()
     if not cells or " ".join(c[0] for c in cells) != text:
+        reliable = False
         cells = [
             (normalize(t), i, 0) for i, t in enumerate(raw.splitlines()) if normalize(t)
         ]
@@ -46,6 +55,15 @@ def layout(pdf, page, raw, text):
         if not rows or rows[-1][0] != y:
             rows.append((y, size, []))
         rows[-1][2].append(part)
+    if reliable and lines is not None:
+        start = pos = 0
+        for y, _, parts in rows:
+            end = start + len(" ".join(parts))
+            lines[start, end] = Line(
+                tuple(parts), tuple(coords[pos : pos + len(parts)]), y
+            )
+            pos += len(parts)
+            start = end + 1
     grouped = []
     for y, size, parts in rows:
         if (
@@ -70,7 +88,8 @@ def layout(pdf, page, raw, text):
 def parse(version, doc, title, kind, date, page, raw, text, digest, pdf, pdf_digest):
     if normalize(raw) != text or sha(text.encode()) != digest or sha(pdf) != pdf_digest:
         raise InvalidPage()
-    rows = layout(pdf, page, raw, text)
+    lines = {}
+    rows = layout(pdf, page, raw, text, lines)
     offset = 0
     section = ""
     header = ()
@@ -133,6 +152,15 @@ def parse(version, doc, title, kind, date, page, raw, text, digest, pdf, pdf_dig
                 and next_width == len(cells)
             )
         )
+        # Candidate blank corner. Bindings require exact verified geometry below.
+        if (
+            not is_header
+            and len(parts) >= 2
+            and next_width == len(parts) + 1
+            and (offset, end) in lines
+            and all(re.fullmatch(r"[A-Za-z][A-Za-z -]*", v) for v in parts)
+        ):
+            is_header = True
         if is_header:
             # Some table headings wrap onto a second baseline.
             if header and len(header) + len(cells) == next_width:
@@ -174,6 +202,8 @@ def parse(version, doc, title, kind, date, page, raw, text, digest, pdf, pdf_dig
         offset = end + 1
     if offset != len(text) + 1:
         raise InvalidPage()
+    linked = bindings(spans, lines)
+    spans = [replace(s, columns=linked[s.id]) if s.id in linked else s for s in spans]
     # Retain the original line IDs for saved links. Add a verifiable, contiguous
     # row for a wrapped unit followed by a separate reference cell. Only use
     # the layout when the intact rows on both sides agree on the header.

@@ -1,7 +1,7 @@
 """Pinned, offline model profiles. Selection is explicit and process-wide."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 HOME = Path(os.getenv("PANA_HOME", Path.home() / ".pana")).resolve()
@@ -21,6 +21,7 @@ class Profile:
     max_tokens: int = 56
     temperature: float = 0
     template: str = "native GGUF"
+    revision: str = "main"
 
     @property
     def weight(self):
@@ -28,7 +29,7 @@ class Profile:
 
     @property
     def url(self):
-        return f"https://huggingface.co/{self.repo}/resolve/main/{self.filename}"
+        return f"https://huggingface.co/{self.repo}/resolve/{self.revision}/{self.filename}"
 
 
 PROFILES = {
@@ -37,6 +38,13 @@ PROFILES = {
         "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
         "qwen2.5-1.5b-instruct-q4_k_m.gguf",
         "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+    ),
+    "qwen3_4b_2507": Profile(
+        "qwen3_4b_2507",
+        "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+        "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+        "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+        revision="18727206c51467496bfba014368bd0a30e97f411",
     ),
     "lfm25": Profile(
         "lfm25",
@@ -50,5 +58,15 @@ PROFILES = {
 def selected():
     key = os.environ.get("PANA_MODEL", "qwen25")
     if key not in PROFILES:
-        raise SystemExit("PANA_MODEL must be qwen25 or lfm25. No fallback was started.")
+        raise SystemExit(
+            f"Choose PANA_MODEL from {', '.join(PROFILES)}. No fallback was started."
+        )
     return PROFILES[key]
+
+
+def reader_profile():
+    """Keep the pinned comparison profiles intact, extending only Reader."""
+    profile = selected()
+    if profile.name == "qwen25":
+        return replace(profile, context=12288)
+    return profile

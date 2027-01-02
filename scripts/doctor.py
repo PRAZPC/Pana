@@ -36,13 +36,33 @@ import pypdf
 from backend.db import location
 from backend.ingest import BUNDLED_INDEX
 from backend.model import CONFIG, HASH, SERVER, WEIGHT, checksum, free_port
+from backend.semantic import DIGEST, WEIGHTS
 
 check(pypdf.__version__ == "6.21.4", "Pinned PDF parser")
 check(
     WEIGHT.is_file() and checksum(WEIGHT) == HASH,
     f"{CONFIG.name} local weights and SHA-256",
 )
+check(
+    WEIGHTS.is_file() and checksum(WEIGHTS) == DIGEST,
+    "MiniLM local weights and SHA-256",
+)
 check(SERVER.is_file(), "Local llama-server executable")
+if sys.platform == "win32":
+    libraries = (
+        "llama-server-impl.dll",
+        "llama-common.dll",
+        "llama.dll",
+        "libomp.dll",
+        "ggml.dll",
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "mtmd.dll",
+    )
+    check(
+        all((SERVER.parent / name).is_file() for name in libraries),
+        "Windows CPU runtime libraries (rerun setup.py assets if missing)",
+    )
 dist = root / "frontend/dist"
 files = list((dist / "assets").glob("*"))
 check(

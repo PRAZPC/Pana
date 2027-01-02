@@ -13,9 +13,9 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .model_config import HOME, selected
+from .model_config import HOME, reader_profile
 
-CONFIG = selected()
+CONFIG = reader_profile()
 WEIGHT = CONFIG.weight
 HASH = CONFIG.sha256
 SERVER = (
@@ -201,6 +201,9 @@ class Model:
     def select(self, q, items, *, completion=None):
         if not items:
             raise ModelError("empty")
+        from .wording import Rewrite, prompt
+
+        rewrite = isinstance(items, Rewrite)
         single = isinstance(items, Alternatives)
         grounded = isinstance(items, EvidenceSet)
         if grounded:
@@ -228,6 +231,8 @@ class Model:
             {"role": "system", "content": system},
             {"role": "user", "content": data},
         ]
+        if rewrite:
+            messages = prompt(q, items)
         if not LOCK.acquire(timeout=2):
             raise ModelError("busy")
         try:
@@ -237,9 +242,10 @@ class Model:
                 self._session = self.client(100)
             c = self._session
             # UTF-8 byte length bounds BPE tokens. Reserve chat and response space.
-            if len((system + data).encode()) > 1750:
+            prompt_text = "\n".join(m["content"] for m in messages)
+            if len(prompt_text.encode()) > 1750:
                 count = (
-                    c.post("/tokenize", json={"content": system + data})
+                    c.post("/tokenize", json={"content": prompt_text})
                     .raise_for_status()
                     .json()["tokens"]
                 )
@@ -261,12 +267,20 @@ class Model:
                     },
                 },
             )
+            if rewrite:
+                payload.pop("response_format")
+                payload["max_tokens"] = 80
             response = (
                 completion(payload)
                 if completion
                 else c.post("/v1/chat/completions", json=payload)
             )
             res = response.raise_for_status().json()
+            if rewrite:
+                choice = res["choices"][0]
+                if choice["finish_reason"] != "stop":
+                    raise ModelError("truncated")
+                return choice["message"]["content"]
             parse = time.perf_counter()
             row = res["choices"][0]
             if row["finish_reason"] != "stop":
