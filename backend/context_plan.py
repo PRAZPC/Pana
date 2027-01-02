@@ -291,6 +291,133 @@ def coverage(pool, terms, calendar, q, applicable, *, exact=False):
     return []
 
 
+def compare_visits(data, selector, pool, turns, calendar, applicable):
+    """Resolve both sides before allowing a high-scoring single visit to win."""
+    q = data.question
+    explicit = has(
+        r"\b(?:compar\w*|contrast\w*|differ\w*|versus|vs|between|chang\w*)\b",
+        TOPIC_SWITCH.sub("", q),
+    )
+    if not 1 <= len(calendar) <= 2:
+        return
+    previous = [g for g in turns[-1] if eligible(g)] if turns else []
+    periods = set(calendar)
+    inherited = len(periods) == 1
+    if inherited:
+        reference = has(r"\b(?:then|that|those|this|these|it|them)\b", q)
+        if not reference and not has(r"\b(?:from|with|than|versus|vs)\b", q):
+            return
+        if previous:
+            if len({g.first.date for g in previous}) != 1:
+                return
+            prior_period = month(previous[0].first)
+        elif explicit and data.history and turns:
+            # An unanswered question can identify a date to search again.
+            # It never supplies evidence. Re-read both periods independently.
+            dates = months(data.history[-1])
+            if len(dates) != 1:
+                return
+            prior_period = dates[0]
+        else:
+            return
+        if prior_period in periods:
+            return
+        if not explicit:
+            if not reference or not hasattr(selector, "completion"):
+                return
+            scope = reading.ask(
+                selector,
+                "What task is the user asking for? Choose both for a comparison, "
+                "juxtaposition or evaluation of change across records. Choose single "
+                "for a lookup at one time, even if the topic comes from a prior turn. "
+                "If uncertain choose single.",
+                dict(
+                    previous_date=previous[0].first.date,
+                    previous_observations=[g.text for g in previous[:3]],
+                    question=q,
+                ),
+                ["single", "both"],
+            )
+            if scope != "both":
+                return
+        periods.add(prior_period)
+    elif not explicit:
+        return
+    candidates = [
+        g
+        for g in reading.narrative_pool(pool, q, applicable, NARRATIVE)
+        if eligible(g) and month(g.first) in periods and not instruction(g)
+    ]
+    if inherited and previous:
+        prior = {g.first.doc for g in previous}
+        candidates = [
+            g for g in candidates if month(g.first) in calendar or g.first.doc in prior
+        ]
+    topics = (
+        keys(TOPIC_SWITCH.sub("", q))
+        - FRAME
+        - keys(
+            "point time prior comparing different difference period later then earlier follow review account"
+        )
+    )
+    if inherited and not topics:
+        topics = set().union(*(keys(g.text) for g in previous)) - FRAME
+    aligned = coverage(candidates, topics, periods, q, applicable)
+    if not aligned and inherited and previous:
+        # Resolve an indirect subject from its last cited observations.
+        # Require the bridge itself to be present on both sides.
+        shared = set().union(*(keys(g.text) for g in previous)) - FRAME
+        if not explicit or not topics:
+            aligned = coverage(candidates, shared, periods, q, applicable)
+    if not aligned and len(topics) == 1:
+        # A single named finding can be documented in only one period.
+        # Report that limitation without claiming a difference.
+        aligned = [g for g in candidates if topics <= keys(g.text)]
+    if not aligned:
+        # Paraphrases still need an independent selection on each side.
+        if not inherited or not previous:
+            return
+        for period in sorted(periods):
+            options = [g for g in candidates if month(g.first) == period]
+            if not options:
+                continue
+            ranked = reading.rank_options(selector, q, pool, options)
+            selected = choose(data, selector, ranked, previous)
+            if len(selected) == 1 and reading.supports(selector, q, selected[0]):
+                aligned.extend(selected)
+    if not aligned:
+        return PartialSelection([]) if inherited else None
+    if any(
+        len({g.first.date for g in aligned if month(g.first) == p}) > 1 for p in periods
+    ):
+        return PartialSelection([])
+    # A second requested subject may appear on just one side. Include its
+    # actual record, and mark the comparison as incomplete rather than
+    # treating the absent half as a denial or an unchanged finding.
+    partial = {month(g.first) for g in aligned} != periods
+    if has(r"\b(?:and|both)\b", q):
+        for term in sorted(topics):
+            if len(term) < 3:
+                continue
+            rows = [g for g in candidates if term in keys(g.text)]
+            if not rows or any(
+                len({g.first.date for g in rows + aligned if month(g.first) == p}) > 1
+                for p in periods
+            ):
+                continue
+            partial |= {month(g.first) for g in rows} != periods
+            aligned.extend(rows)
+    result = sorted(unique(aligned), key=lambda g: (g.first.date, g.first.start))
+    if len(result) > 10:
+        return PartialSelection([])
+    if partial:
+        return PartialSelection(
+            result,
+            "I could verify only part of this comparison. The other details aren’t confirmed for both visits.",
+        )
+    return result
+
+
 def evidence_window(q, turns):
     """Bound universal follow-ups to related, live observations, not all history."""
     if (
@@ -427,17 +554,19 @@ def focused_evidence(data, selector, selected, previous, pool=None):
     return [g for g in selected if g in keep]
 
 
-def encounter_pair(q, calendar, pool, applicable):
-    """A comparison may identify one encounter by setting and one by month."""
+def setting(text):
+    """Use the same encounter vocabulary for single and paired searches."""
     from .direct import ADMIT
 
+    return keys(re.sub(ADMIT, "hospital", text, flags=re.I)) - FRAME
+
+
+def encounter_pair(q, calendar, pool, applicable):
+    """A comparison may identify one encounter by setting and one by month."""
     if len(calendar) != 1 or not has(
         r"\b(?:compar\w*|versus|vs|between|contrast\w*|differ\w*)\b", q
     ):
         return
-
-    def setting(text):
-        return keys(re.sub(ADMIT, "hospital", text, flags=re.I)) - FRAME
 
     topics = setting(q)
     candidates = [
@@ -533,14 +662,10 @@ def time_to_change(q, pool, previous, applicable):
 
 def named_encounter(question, pool):
     """Find a distinctive heading in the question without using the last answer."""
-    terms = (
-        keys(question)
-        - FRAME
-        - keys(
-            "note document details review report history reason check checks daily today "
-            "symptoms complaints findings presentation care progress stay clinical social "
-            "routine course personal subjective main back return returning going"
-        )
+    terms = setting(question) - keys(
+        "note document details review report history reason check checks daily today "
+        "symptoms complaints findings presentation care progress stay clinical social "
+        "routine course personal subjective main back return returning going"
     )
     terms = {k for k in terms if len(k) >= 4}
     if not terms:
@@ -554,7 +679,7 @@ def named_encounter(question, pool):
         and eligible(g)
         and has(NARRATIVE, g.first.section)
         and not instruction(g)
-        and terms & keys(g.first.title + " " + g.first.section)
+        and terms & setting(g.first.title + " " + g.first.section)
     }
     if len(matches) == 1:
         return next(iter(matches))
@@ -621,6 +746,10 @@ def plan(data, selector, pool, turns, seed, applicable):
         seed = [g for g in seed if not instruction(g)]
     calendar = months(q)
     previous = unique(g for turn in reversed(turns[-2:]) for g in turn if eligible(g))
+    if not has(FIRST, q) and not has(LAST, q):
+        comparison = compare_visits(data, selector, pool, turns, calendar, applicable)
+        if comparison is not None:
+            return comparison
     paired = encounter_pair(q, calendar, pool, applicable)
     if paired:
         return paired
@@ -666,7 +795,17 @@ def plan(data, selector, pool, turns, seed, applicable):
         and bool(ordinal)
         and (len(calendar) == 1 or (not calendar and len(ordinal) == 2))
     )
-    if mixed_dates or (
+    # An ordinal can describe the onset of a finding inside an encounter.
+    # Only use a clinic-wide endpoint in the absence of a named setting.
+    setting_bound = (
+        named_encounter(q, pool)
+        if not (calendar or ordinal or longitudinal) and has(FIRST, q)
+        else None
+    )
+    if setting_bound:
+        scoped = {setting_bound[1]}
+        previous = [g for g in previous if g.first.doc == setting_bound[0]]
+    elif mixed_dates or (
         not calendar and not longitudinal and (has(FIRST, q) or has(LAST, q))
     ):
         visits = sorted(
@@ -692,16 +831,23 @@ def plan(data, selector, pool, turns, seed, applicable):
             q,
         )
     )
-    docs = set()
+    docs = {setting_bound[0]} if setting_bound else set()
     if pointed and not has(RETURN, q):
         docs = {g.first.doc for g in turns[-1] if eligible(g)}
         if docs:
             scoped = {g.first.date for g in turns[-1] if g.first.doc in docs}
-    if not (pointed or scoped or calendar or longitudinal):
+    # Change can happen within a single encounter. An explicit interval
+    # inside it takes precedence over a general trend across the chart.
+    within = has(r"\b(?:during|within|throughout|while)\b", q) and not has(
+        r"\b(?:between|across|versus|vs|before|after|other|both|visits|stays|compar\w*)\b",
+        q,
+    )
+    if not (pointed or scoped or calendar) and (not longitudinal or within):
         encounter = named_encounter(q, pool)
         if encounter:
             doc, date = encounter
             docs, scoped = {doc}, {date}
+            longitudinal = False
             previous = [g for g in previous if g.first.doc == doc]
     if scoped:
         seed = [
@@ -709,7 +855,15 @@ def plan(data, selector, pool, turns, seed, applicable):
             for g in seed
             if g.first.date in scoped and (not docs or g.first.doc in docs)
         ]
-    terms = keys(q) - FRAME
+        # A broad request about presentation should not lose the actual
+        # presenting observations to a semantically similar discharge entry.
+        from .episodes import SYNOPSIS
+
+        if docs and has(SYNOPSIS, q) and has(r"\b(?:symptoms?|complaints?)\b", q):
+            presentation = [g for g in seed if has(PRESENTATION, g.first.section)]
+            if presentation:
+                return presentation
+    terms = keys(TOPIC_SWITCH.sub("", q)) - FRAME
     # A broad seed from an elliptical follow-up is a candidate set, not
     # a complete answer. Let the reader resolve a named subject even when
     # the patient and the document use different words for it.
@@ -813,14 +967,21 @@ def plan(data, selector, pool, turns, seed, applicable):
             g.text,
         )
     ]
-    if overview_requested:
+    if scoped and has(r"\b(?:symptoms|complaints|problems)\b", q):
         observations = [
             g
             for g in candidates
             if has(PRESENTATION, g.first.section)
-            and has(r"\b(?:visit|clinic|consultation)\b", g.first.title)
+            and (docs or has(r"\b(?:visit|clinic|consultation)\b", g.first.title))
         ]
-        if observations:
+        if observations and (
+            overview_requested
+            or (
+                not longitudinal
+                and not any(terms & keys(g.text) for g in observations)
+                and reading.presentation_scope(selector, q, observations)
+            )
+        ):
             return observations[:6]
     if not candidates:
         return seed
@@ -847,6 +1008,12 @@ def plan(data, selector, pool, turns, seed, applicable):
     if mixed_dates and aligned and scoped == {g.first.date for g in aligned}:
         return sorted(aligned, key=lambda g: (g.first.date, g.first.start))
     if scoped and terms and not mixed_dates:
+        # An encounter label describes where to look, not what to answer.
+        # Do not short-circuit selection on a word repeated in a heading.
+        headings = set().union(
+            *(keys(g.first.title + " " + g.first.section) for g in candidates)
+        )
+        subjects = terms - headings
 
         def names_topic(g):
             words = keys(g.text)
@@ -856,7 +1023,7 @@ def plan(data, selector, pool, turns, seed, applicable):
                 or len(t) >= 6
                 and t.endswith("y")
                 and t[:-1] in words
-                for t in terms
+                for t in subjects
             )
 
         matching = [g for g in candidates if names_topic(g)]
@@ -888,9 +1055,19 @@ def plan(data, selector, pool, turns, seed, applicable):
         if not candidates:
             return None
         seed = [g for g in seed if g in candidates]
-    scores = dict(selector.vectors.search(q, pool) or [])
+    scores = dict(
+        selector.vectors.search(TOPIC_SWITCH.sub("", q).strip() or q, pool) or []
+    )
     if not scores:
         return seed
+    # A long conversational introduction can dominate the sentence embedding.
+    # Retrieve by content as well, without treating a vector hit as support.
+    focus_words = [
+        w for w in re.findall(r"[A-Za-z]+", TOPIC_SWITCH.sub("", q)) if keys(w) & terms
+    ]
+    focused = {}
+    if 0 < len(focus_words) <= 5 and len(q.split()) > len(focus_words) + 3:
+        focused = dict(selector.vectors.search(" ".join(focus_words), pool) or [])
 
     def rank(g):
         return scores.get(g, 0) + min(0.33, 0.11 * len(terms & keys(g.text)))
@@ -908,6 +1085,7 @@ def plan(data, selector, pool, turns, seed, applicable):
         return seed
     if scoped and has(r"\b(?:other|else|additional)\b", q):
         valid = [g for g in valid if g not in previous] or valid
+        focused = {g: score for g, score in focused.items() if g not in previous}
     per_doc = {}
     for g in valid:
         per_doc.setdefault(g.first.doc, g)
@@ -915,6 +1093,9 @@ def plan(data, selector, pool, turns, seed, applicable):
         aligned
         + [g for g in seed if g in valid]
         + valid[:3]
+        + sorted(
+            (g for g in candidates if g in focused), key=focused.get, reverse=True
+        )[:3]
         + [g for g in list(diverse.values())[:6] if g not in previous]
         + list(per_doc.values())[:6]
         + valid
@@ -934,6 +1115,37 @@ def plan(data, selector, pool, turns, seed, applicable):
             shortlist = sorted(frequencies, key=rank, reverse=True)[:8]
             seed = [g for g in seed if g in shortlist]
     selected = choose(data, selector, shortlist, previous)
+    if (
+        not longitudinal
+        and (scoped or calendar)
+        and not seed
+        and has(r"\band\b", q)
+        and len(selected) <= 1
+        and not any(terms & keys(g.text) for g in selected)
+    ):
+        coordinated = reading.paired_subjects(selector, q, shortlist)
+        if coordinated:
+            return coordinated
+    if (
+        len(calendar) == 1
+        and not longitudinal
+        and terms
+        and not seed
+        and len(selected) == 1
+        and not terms & keys(selected[0].text)
+        and selected[0] != max(shortlist, key=rank)
+    ):
+        # When the model and independent ranking disagree on a paraphrase,
+        # verify support without the distractors before accepting either.
+        return (
+            [picked]
+            if (
+                picked := reading.read_one(
+                    selector, q, sorted(shortlist, key=rank, reverse=True), previous
+                )
+            )
+            else PartialSelection([])
+        )
     if previous and not longitudinal and terms:
         # Prefer a uniquely named detail in the scoped rows to an unrelated
         # high-similarity answer from the previous turn.
@@ -971,6 +1183,23 @@ def plan(data, selector, pool, turns, seed, applicable):
             return [picked]
         if not any(terms & keys(g.text) for g in seed):
             return PartialSelection([])
+    if (
+        not selected
+        and previous
+        and seed
+        and terms
+        and all(g in previous for g in seed)
+        and not any(terms & keys(g.text) for g in seed)
+        and not longitudinal
+    ):
+        # A conversational seed can be just the last response. It is not
+        # evidence for a new predicate that the reader failed to locate.
+        options = sorted(shortlist, key=rank, reverse=True)
+        if has(r"\b(?:that|then|there|this|those)\b", q):
+            docs = {g.first.doc for g in previous}
+            options = [g for g in options if g.first.doc in docs]
+        picked = reading.read_one(selector, q, options, previous)
+        return [picked] if picked else None
     if not selected:
         return seed
     # A model that echoed the entire menu can still have a directly

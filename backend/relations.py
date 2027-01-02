@@ -446,6 +446,9 @@ def numeric(data, selector, rows, pair, reply):
     )
 
 
+CAUSAL_RELATION = r"\b(inherit\w*|prov\w*|genetic\w*|caus\w*|passed down|heredit\w*)\b"
+
+
 def shared(data, selector, prior, pool, reply):
     facts = []
     for g in prior:
@@ -498,9 +501,7 @@ def shared(data, selector, prior, pool, reply):
     if not facts or len(facts) > 4:
         return
     q = data.question
-    causal = has(
-        r"\b(inherit\w*|prov\w*|genetic\w*|caus\w*|passed down|heredit\w*)\b", q
-    )
+    causal = has(CAUSAL_RELATION, q)
     explicit = (
         "cause"
         if causal
@@ -600,7 +601,10 @@ def relate(data, selector, turns, pool, rows, reply):
     # live evidence intersection as a follow-up, without guessing diagnoses.
     if (
         has(r"\b(?:parents?|family|relatives?)\b", q)
-        and has(r"\b(?:my own|mine|i also|also (?:have|had))\b", q)
+        and (
+            has(r"\b(?:my own|mine|i also|also (?:have|had))\b", q)
+            or has(CAUSAL_RELATION, q)
+        )
         and not months(q)
     ):
         relatives = [

@@ -48,6 +48,12 @@ def ask(selector, task, data, choices):
     )
 
 
+def evidence(g):
+    """Retain the encounter metadata used to scope retrieval through verification."""
+    s = g.first
+    return dict(date=s.date, document=s.title, section=s.section, passage=g.text)
+
+
 def read_one(selector, q, options, previous=()):
     """Rank alternatives first. Abstention belongs to a separate support check.
 
@@ -59,7 +65,7 @@ def read_one(selector, q, options, previous=()):
     choices = {chr(65 + i): g for i, g in enumerate(options[:10])}
     payload = dict(
         context=[g.text for g in previous[:2]],
-        choices={key: g.text for key, g in choices.items()},
+        choices={key: evidence(g) for key, g in choices.items()},
         question=q,
     )
     letter = ask(
@@ -120,7 +126,19 @@ def covers_scope(q, g):
         r"\b(?:and|or|compare|between|versus|both|other|summary|summari[sz]\w*|overview|everything|timeline|chronolog\w*|journey|changes?|differ\w*)\b",
         q,
     ):
-        focus = keys(q) - keys(
+        from .thread import RETURN, TOPIC_SWITCH
+
+        subject = TOPIC_SWITCH.sub("", q)
+        cue = re.match(RETURN, subject, re.I)
+        if cue:
+            subject = subject[cue.end() :]
+        subject = re.sub(r"\bmost recent\b", "recent", subject, flags=re.I)
+        # A copular presence question asks whether the finding existed.
+        # Keep the actual subject, including anatomical and temporal modifiers.
+        subject = re.sub(
+            r"\b(was|were) (it|that|they|those) present\b", "", subject, flags=re.I
+        )
+        focus = keys(subject) - keys(
             "show had experience reported mentioned visit note record recorded symptoms problems having experienced describe clinic during history earlier later first last latest initial final still recent entry check any signs documented trouble appointment original negative findings"
         )
         if focus & keys(g.text) and focus - terms:
@@ -176,10 +194,81 @@ def supports(selector, q, g):
         selector,
         "Read this patient's record. Is the information requested by the question present? "
         "Paraphrases and negative findings count. Answer Yes or No. A shared word alone is insufficient.",
-        dict(passage=g.text, section=g.first.section, question=q),
+        dict(**evidence(g), question=q),
         ["Yes", "No"],
     )
     return verdict == "Yes"
+
+
+def presentation_scope(selector, question, facts):
+    """Disambiguate a request for an account from one for a specific detail.
+
+    The reader can expand within one presenting section only. Never use
+    scope classification as evidence of a diagnosis, outcome or time.
+    """
+    if not hasattr(selector, "completion") or len(facts) < 2:
+        return False
+    if len({(g.first.doc, g.first.date) for g in facts}) != 1:
+        return False
+    return (
+        ask(
+            selector,
+            "Decide which observations are needed to answer this question. "
+            "When the question identifies a visit but asks about symptoms in general, "
+            "choose overview to include all presenting observations. If it singles out "
+            "a complaint, time, explanation or specific subset, choose detail. "
+            "Classify the request, do not answer it.",
+            dict(observations=[g.text for g in facts[:6]], question=question),
+            ["detail", "overview"],
+        )
+        == "overview"
+    )
+
+
+def paired_subjects(selector, question, ranked):
+    """Find complementary evidence for coordinated subjects in a dated request.
+
+    A single sentence can cover both subjects. Search for each part independently,
+    requiring the reader to mark which part a passage supports. Never promote a
+    top-ranked distractor on similarity alone.
+    """
+    if not ranked or len({g.first.date for g in ranked}) != 1:
+        return
+    menu = dict(zip("ABCDEFGH", ranked))
+    choices = {**menu, "0": None}
+    result = ask(
+        selector,
+        "Identify the two requested subjects in order. Pick the passage that "
+        "directly describes each one. Use a letter twice if that passage covers "
+        "both. Accept everyday descriptions of broader categories. Use 0 for "
+        "a missing part. Choose single if there are not two separate subjects.",
+        dict(
+            passages={label: evidence(g) for label, g in menu.items()},
+            question=question,
+        ),
+        ["single", *(a + b for a in choices for b in choices)],
+    )
+    if len(result) != 2 or any(k not in choices for k in result):
+        return
+    found = unique(menu[k] for k in result if k in menu)
+    if not found:
+        return
+    # Verify the proposed subset without the alternative passages. A
+    # classifier may assign both parts to one row by position alone.
+    coverage = ask(
+        selector,
+        "Does this evidence describe both requested subjects, only part of "
+        "the request, or neither? Look for specific actions and observations "
+        "even if the question uses more general terms. Do not infer missing facts.",
+        dict(question=question, evidence=[evidence(g) for g in found]),
+        ["neither", "part", "both"],
+    )
+    if coverage == "both" and "0" not in result:
+        return found
+    if coverage in ("part", "both"):
+        return Reading(
+            found, "I could confirm only part of that request in this entry."
+        )
 
 
 def rank_options(selector, q, pool, candidates):
@@ -227,16 +316,35 @@ def attached_detail(question, prior):
 
 def read_clauses(data, selector, pool, candidates, previous, select=None):
     questions = clauses(data.question)
+    # A shared calendar constraint belongs to the request, even when the
+    # model misses the clause containing it. Never let an undated sibling
+    # silently retrieve a different period. Explicit changes of time retain
+    # their own scope.
+    calendar = months(data.question)
     chosen = []
     gaps = []
     for i, q in enumerate(questions):
-        if i and chosen and len(chosen) == i and attached_detail(q, chosen[-1]):
+        periods = months(q)
+        if (
+            not periods
+            and len(calendar) == 1
+            and not has(
+                r"\b(?:earlier|later|previous|next|first|initial|last|latest|final|most recent|ever|since then|before that|after that|other visits?)\b",
+                q,
+            )
+        ):
+            periods = calendar
+        allowed = [g for g in candidates if not periods or month(g.first) in periods]
+        if (
+            i
+            and chosen
+            and len(chosen) == i
+            and chosen[-1] in allowed
+            and attached_detail(q, chosen[-1])
+        ):
             # Both parts are already present in the record sent to the writer.
             chosen.append(chosen[-1])
             continue
-        allowed = [
-            g for g in candidates if not months(q) or month(g.first) in months(q)
-        ]
         options = rank_options(selector, q, pool, allowed)
         context = previous
         if chosen and has(r"\b(?:it|that|those|they|them|this|these)\b", q):

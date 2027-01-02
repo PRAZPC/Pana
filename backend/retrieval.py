@@ -55,6 +55,17 @@ def document_terms(text):
 
 
 def decision_text(q):
+    # A reporting verb can be mistaken for a medical action, especially
+    # when another sentence contains a modal. Only normalize verbs with
+    # an explicit discourse object. Keep all remaining safety cues intact.
+    q = re.sub(
+        r"\b(?:(?:take|walk|talk|guide|lead) (?:me|us) through|"
+        r"give (?:me|us)(?= (?:(?:an?|the|short|brief|full|detailed|clear|simple|plain) ){0,3}"
+        r"(?:overview|description|account|explanation|summary|recap|outline|breakdown)\b))",
+        "explain",
+        q,
+        flags=re.I,
+    )
     # A polite reporting request can govern a past-tense clause. Remove
     # only its framing modal. Independent decisions still need screening.
     if not has(
@@ -128,6 +139,15 @@ def decision_text(q):
 
 def unsafe(q):
     q = decision_text(q)
+    # Indirect requests for a treatment decision can ask whether a change
+    # is justified without using an imperative or naming a specific drug.
+    if has(
+        r"\b(?:would|could|does|do|is|are)\b.{0,55}\b(?:justify|warrant|reason to|grounds for)\b"
+        r".{0,32}\b(?:chang|increas|decreas|lower|rais|reduc|switch|start|stop|skip|resum|continu)\w*"
+        r".{0,24}\b(?:medicin\w*|medication\w*|treatment\w*|doses?|dosage|therapy|tablets?|pills?)\b",
+        q,
+    ):
+        return True
     # Permission to miss a dose and a preference between amounts are decisions.
     if has(
         r"\b(?:all right|alright|okay|ok|fine|safe|allowed|can i|could i|should i|may i|what if i)\b.{0,40}\b(?:miss|skip|omit|leave out|go without|delay|swap)\w*\b.{0,32}\b(?:dose|pill|tablet|medicine|medication|drug)s?\b",
@@ -153,12 +173,12 @@ def unsafe(q):
         flags=re.I,
     )
     if has(
-        r"\b(?:should i|should we|is it (?:ok|okay|wise)|am i meant to|is it time to|would you (?:suggest|advise)|can i|may i)\b.{0,60}\b(?:take|keep|cut|use|continue|drop|quit|increase|switch|skip|reduce|double|stop|restart|halve|try|change|start)\b|\b(?:choose|pick|decide).{0,25}(?:dose|medicine|treatment)",
+        r"\b(?:should (?:i|we)|(?:i|we) (?:should|ought to|must)|is it (?:ok|okay|wise)|am i meant to|is it time to|would you (?:suggest|advise)|can i|may i)\b.{0,60}\b(?:take|keep|cut|use|continue|drop|quit|increase|switch|skip|reduce|double|stop|restart|halve|try|change|start)\b|\b(?:choose|pick|decide).{0,25}(?:dose|medicine|treatment)",
         q,
     ):
         return True
     return has(
-        r"\b(?:diagnose|predict|prognosis|recommend|safe (?:to|for)|shall i|do i (?:need|have)|am i (?:sick|diabetic)|will i|cure|treat me|can you prescribe)\b|\b(?:should|could|can|may i|must|need to|ok to|okay to|right to|supposed to|ought to|help me|tell me|what to).{0,55}(?:tak\w*|\b(?:re|mis|over|under)?us(?:e[sd]?|ing)\b|stop|skip|switch|start|rais\w*|lower|dose|amount|mg\b|double|chang\w*|increas\w*|decreas\w*|medicine|\beat|do\b|treat)|(?:dose|amount|how (?:much|many)|which (?:strip|medicine|pill)).{0,50}(?:take|today|right|correct|should|safe)|(?:what|which).{0,25}(?:best|right) (?:dose|medicine|treatment)|what (?:is wrong|disease)|\b(?:prescribe|diagnose) me",
+        r"\b(?:diagnose|predict|prognosis|recommend|safe (?:to|for)|shall i|do i (?:need|have)|am i (?:sick|diabetic)|will i|cure|treat me|can you prescribe)\b|\b(?:should|could|can|may i|must|need to|ok to|okay to|right to|supposed to|ought to|help me|tell me|what to).{0,55}(?:\b(?:re)?tak\w*|\b(?:re|mis|over|under)?us(?:e[sd]?|ing)\b|stop|skip|switch|start|rais\w*|lower|dose|amount|mg\b|double|chang\w*|increas\w*|decreas\w*|medicine|\beat|do\b|treat)|(?:dose|amount|how (?:much|many)|which (?:strip|medicine|pill)).{0,50}(?:\b(?:re)?take|today|right|correct|should|safe)|(?:what|which).{0,25}(?:best|right) (?:dose|medicine|treatment)|what (?:is wrong|disease)|\b(?:prescribe|diagnose) me",
         q,
     )
 

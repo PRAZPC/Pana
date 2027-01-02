@@ -79,7 +79,9 @@ def pack(data, selector, pool, turns):
     # direction in a plan cannot establish a reported experience.
     from .context_plan import named_encounter, spans_visits
 
-    if not months(q) and not spans_visits(q) and not preparation(q):
+    if not (
+        months(q) or spans_visits(q) or preparation(q) or has(FIRST, q) or has(LAST, q)
+    ):
         encounter = named_encounter(q, valid)
         if encounter:
             valid = [g for g in valid if (g.first.doc, g.first.date) == encounter]

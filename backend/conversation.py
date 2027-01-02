@@ -85,6 +85,16 @@ def unit(word):
     return "glass" if word in ("glass", "glasses") else word.removesuffix("s")
 
 
+def requested_units(question):
+    """Keep count nouns, excluding modal auxiliaries before a subject."""
+    text = re.sub(
+        r"\bcan(?=\s+(?:i|you|we|they|he|she|it|this|that|these|those)\b)",
+        "",
+        question.lower(),
+    )
+    return {unit(w) for w in re.findall("[a-z]+", text)} & UNITS
+
+
 def count(token):
     return int(token) if token.isdigit() else WORDS.index(token)
 
@@ -264,6 +274,93 @@ def compare(first, last, reply, question):
     )
 
 
+def linked_difference(q, turns, reply, selector=None):
+    """Bind an elliptical difference to a unique pair of live quantities."""
+    if (
+        not turns
+        or not turns[-1]
+        or len(months(q)) > 1
+        or not has(
+            r"\b(?:apart|difference|longer|shorter|more|less|fewer|by how much)\b", q
+        )
+    ):
+        return
+    if has(
+        r"\d|\b(?:not|never|total|average|percent\w*|before|after|since|should|could|if|would)\b",
+        q,
+    ):
+        return
+    units = requested_units(q)
+    if not units and has(r"\b(?:durations?|longer|shorter)\b", q):
+        units = {"minute", "hour"}
+    values = [v for v in observations(turns[-1]) if not units or v.unit in units]
+    if (
+        len(values) == 1
+        and units
+        and len(turns) >= 2
+        and has(r"\b(?:between|apart|two|both|these|those|them)\b", q)
+    ):
+        # The two endpoints may have been discussed in successive turns.
+        # Never search past a gap or choose between competing quantities.
+        values.extend(v for v in observations(turns[-2]) if v.unit in units)
+    if len(values) != 2:
+        return
+    a, b = sorted(values, key=lambda v: v.source.first.date)
+    if (a.item, a.action, a.unit) != (
+        b.item,
+        b.action,
+        b.unit,
+    ) or a.source.first.date == b.source.first.date:
+        return
+    if periods := months(q):
+        # A single named endpoint can narrow a pair from the last reply.
+        # It must be the later endpoint, never a new period or two entries
+        # from different years sharing a month. Require a named subject.
+        if (
+            not units
+            or month(b.source.first) != periods[0]
+            or month(a.source.first) == periods[0]
+            or not named_topic(q) & keys(a.item + " " + a.action)
+        ):
+            return
+    # A magnitude modifier of the difference is not a new activity.
+    # Keep any subject that follows it for the independent identity check.
+    request = re.sub(
+        r"\bhow (?:big|large|small|great) (?:is|was) (?=(?:that|this|the) difference\b)",
+        "",
+        q,
+        flags=re.I,
+    )
+    subject = named_topic(
+        re.sub(r"\b(?:work out|calculate|compute|determine)\b", "", request, flags=re.I)
+    ) - keys(
+        "apart duration durations those these times between them figures amounts that"
+    )
+    if subject - keys(a.item + " " + a.action):
+        # Only resolve an indirect name for an already bound quantity.
+        # The model cannot supply operands, select a different unit or
+        # override a missing source. A new named subject remains a new query.
+        if not (
+            hasattr(selector, "completion")
+            and len(units) == 1
+            and has(r"\b(?:these|those|them|their|this|that|it)\b", q)
+        ):
+            return
+        from .reading import ask
+
+        decision = ask(
+            selector,
+            "Does the question refer to the same specific activity or item in both records? "
+            "Choose different for a new activity, a different subject or any uncertainty. "
+            "A shared measurement unit alone is not enough.",
+            dict(question=q, recorded=[v.statement for v in (a, b)]),
+            ["different", "same"],
+        )
+        if decision != "same":
+            return
+    return compare(a, b, reply, q)
+
+
 def quantities(q, resolved, pool, reply, turns):
     difference = has(
         r"\b(fewer|less|more|longer|shorter|difference|compare|change[ds]?|reduction|drop|increase[ds]?)\b",
@@ -322,7 +419,7 @@ def quantities(q, resolved, pool, reply, turns):
         keys(a.item) & explicitly_named for a in candidates
     ):
         return
-    units = {unit(w) for w in re.findall("[a-z]+", q.lower())} & UNITS
+    units = requested_units(q)
     if units:
         candidates = [a for a in candidates if a.unit in units]
     if not candidates:

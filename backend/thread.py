@@ -15,7 +15,7 @@ FRAME = keys(
     "higher lower earlier compare return back result test reading value range difference percentage change increase decrease outside inside within first second again before after topic question about"
 )
 TOPIC_SWITCH = re.compile(
-    r"^\s*(?:(?:switching|changing) (?:the )?(?:topics?|subjects?)|(?:a )?(?:new|different|unrelated) (?:topic|question))\b",
+    r"^\s*(?:(?:switching|changing) (?:the )?(?:topics?|subjects?)|(?:an? )?(?:another|new|different|unrelated) (?:topic|question|subject))\b",
     re.I,
 )
 
@@ -72,6 +72,70 @@ def describe(turn, pool):
     return [g.text[:110] for g in turn[:4]]
 
 
+def named_return(q, groups, turns):
+    """Resolve the named topic separately from the new detail being requested."""
+    cue = re.match(RETURN, q, re.I)
+    if not cue:
+        return
+    name, separator, _ = q[cue.end() :].partition(",")
+    if not separator:
+        return
+    terms = (
+        keys(name)
+        - FRAME
+        - keys(
+            "discussion topic original initial latest recent first final last earlier later clinic visit appointment history"
+        )
+    )
+    if not terms:
+        return
+    matches = []
+    for (kind, names), indexes in groups.items():
+        if kind == "test":
+            continue  # Preserve the field and unit resolver for measurements.
+        facts = turns[indexes[-1]]
+        vocabulary = (
+            keys("family relatives " + " ".join(names))
+            if kind == "family"
+            else set().union(
+                *(
+                    keys(g.first.title + " " + g.first.section + " " + g.text)
+                    for g in facts
+                )
+            )
+        )
+        if terms <= vocabulary:
+            matches.append(indexes)
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        # Repeated turns can cite different portions of the same episode.
+        # A shared concrete source is stronger than a repeated title.
+        anchors = [{s.id for g in turns[idx[-1]] for s in g.rows} for idx in matches]
+        # Different passages can name the same subject in one encounter.
+        # Require the cue in the passage itself, not just the heading.
+        same_episode = {
+            (g.first.doc, g.first.date) for idx in matches for g in turns[idx[-1]]
+        }
+        from .context_plan import named_encounter
+
+        # A unique encounter can have many distinct observations. The
+        # descriptor may refer to the encounter itself, not an observation.
+        encounter = named_encounter(name, [g for turn in turns for g in turn])
+        if set.intersection(*anchors) or (
+            len(same_episode) == 1
+            and all(next(iter(same_episode)))
+            and (
+                encounter in same_episode
+                or all(
+                    any(terms <= keys(g.text) for g in turns[idx[-1]])
+                    for idx in matches
+                )
+            )
+        ):
+            return sorted({i for indexes in matches for i in indexes})
+
+
 def decide(q, menu, selector):
     if not hasattr(selector, "completion"):
         return
@@ -120,6 +184,23 @@ def focus(data, pool, selector):
     if not source_request(q) and TOPIC_SWITCH.match(q):
         return window([]), False
     returning = has(RETURN, q)
+    if returning and len(periods := months(q)) == 2:
+        # A self-contained comparison has no need to disambiguate an
+        # earlier turn. Require the current subject in both live periods.
+        from .episodes import eligible
+        from .reader import month
+
+        shared = keys(q) - FRAME
+        for period in periods:
+            shared &= set().union(
+                *(
+                    keys(g.text)
+                    for g in pool
+                    if eligible(g) and month(g.first) == period
+                )
+            )
+        if any(len(word) >= 4 for word in shared):
+            return window([]), False
     if not returning and not source_request(q):
         # Maintain an explicit topic boundary on subsequent turns too.
         # A later return request can still inspect the full supplied history.
@@ -140,6 +221,8 @@ def focus(data, pool, selector):
     groups = topics(turns)
     if not groups:
         return recent, bool(returning)
+    if returning and (target := named_return(q, groups, turns)):
+        return window(list(dict.fromkeys([target[0], *target[-2:]]))), False
     from .grounding import best_labels
 
     labels = {k: k[1] for k in groups if k[0] == "test"}

@@ -9,7 +9,7 @@ from . import discourse
 from .episodes import CAUSAL, preparation, stamp
 from .measurements import day
 from .model import ModelError
-from .narration import PAST, instruction
+from .narration import PAST, history_verbs, instruction
 from .reader import has, keys
 from .retrieval import blocked
 from .synthesis import canonical, draft, validate
@@ -195,7 +195,7 @@ def grounded(sentence, g):
     )
     if re.findall(amounts, without_stamp) != re.findall(amounts, g.text):
         return False
-    if has(r"^you (?:were|felt) \w+ness\b", sentence):
+    if has(r"^you (?:were|felt) (?:\w+ness\b|\w+ing of\b)", sentence):
         return False
     if has(r"^you had \w+ing \w+", sentence) and has(
         r"^\w+ing (?!of |in |on |at |for |during |after |before |since |with )", g.text
@@ -259,12 +259,9 @@ def grounded(sentence, g):
 
 def historical_activity(g):
     """Inflect coordinated, subjectless chart verbs only in patient history."""
-    if not has(
-        r"^(?:history|social history|lifestyle|daily habits|habits|symptoms)$",
-        g.first.section,
-    ):
+    verbs = history_verbs(g)
+    if not verbs:
         return
-    verbs = {**PAST, "takes": "took"}
     word, _, rest = g.text.partition(" ")
     if word.lower() == "does" and rest.lower().startswith("not "):
         return "You did not " + rest[4:]
@@ -552,6 +549,22 @@ def duration_claims(g, q):
     )
     if not match:
         return
+    # A modifier can belong to a later independent observation. If the
+    # question names just that observation, avoid repeating the entire
+    # earlier presentation or transferring its duration.
+    if not has(
+        r"\b(?:and|both|other|all|summary|symptoms|overview|how long|duration)\b", q
+    ):
+        terms = keys(q) - keys(
+            "after before during since earlier time hours days months weeks"
+        )
+        # A heading or a time anchor can identify the encounter without
+        # identifying this particular complaint.
+        subject = re.split(r"\b(?:since|starting|beginning)\b", match[4], flags=re.I)[0]
+        terms -= keys(g.first.title + " " + g.first.section)
+        earlier = keys(match[1] + match[3])
+        if (terms & keys(subject)) - earlier and not (terms & earlier):
+            return [Clause(g, match[4][0].upper() + match[4][1:] + ".", "observation")]
     if has(r"\b(?:how long|duration)\b", q):
         from .context_plan import FRAME
 
@@ -581,8 +594,7 @@ def observations(g):
         g.text,
     ):
         return [g]
-    verbs = set(PAST) - {"denies", "reports", "does not", "is"}
-    verbs.add("takes")
+    verbs = set(history_verbs(g)) - {"denies", "reports", "does not", "is"}
     left, sep, right = g.text.partition(" and ")
     if not sep or not right or left.split()[0].lower() not in verbs:
         return [g]

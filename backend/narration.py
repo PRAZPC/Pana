@@ -31,6 +31,19 @@ PAST = {
     "exercises": "exercised",
 }
 
+# Only use these inflections for a recorded personal activity. In particular
+# an order or a medication list is not evidence that an action took place.
+ACTIVITY_PAST = {**PAST, "takes": "took"}
+
+
+def history_verbs(g):
+    if has(
+        r"^(?:history|social history|lifestyle|daily habits|habits|symptoms)$",
+        g.first.section,
+    ):
+        return ACTIVITY_PAST
+    return {}
+
 
 def forms(g):
     s = g.first

@@ -6,7 +6,7 @@ import time
 from datetime import date
 
 from .model import ModelError
-from .narration import PAST, instruction
+from .narration import PAST, history_verbs, instruction
 from .reader import has, keys
 from .retrieval import blocked
 from .synthesis import canonical, draft
@@ -113,7 +113,7 @@ def sentence_rule(g, capital):
             '("By then, " | "By the review, " | "At that visit, " | "At the review, ")'
         )
     who = "You" if capital else "you"
-    if has(r"^\w+ness\b", g.text):
+    if has(r"^\w+ness\b|^\w+ing of\b", g.text):
         return (
             "("
             + " | ".join(
@@ -146,8 +146,9 @@ def sentence_rule(g, capital):
         return json.dumps(who + " had ")
     if first == "is" and getattr(g, "role", "") == "observation":
         return json.dumps(who + " were ")
-    if first in PAST and first != "is":
-        return json.dumps(f"{who} {PAST[first]} ")
+    verbs = history_verbs(g) or PAST
+    if first in verbs and first != "is":
+        return json.dumps(f"{who} {verbs[first]} ")
     if has(r"^(?:she|he) was ", g.text):
         return json.dumps(who + " were ")
     if has(r"^\w+ (?:is|was|are|were) ", g.text):
@@ -157,6 +158,14 @@ def sentence_rule(g, capital):
             + first
             + " "
             + ("was " if has(r"^\w+ (?:is|was) ", g.text) else "were ")
+        )
+    if has(r"^\w+ing\b", g.text):
+        return (
+            "("
+            + " | ".join(
+                json.dumps(who + v) for v in (" reported ", " were ", " noticed ")
+            )
+            + ")"
         )
     if first in {"less", "more"}:
         return json.dumps(who + " were ")
@@ -178,22 +187,46 @@ def sentence_rule(g, capital):
     )
 
 
-def vocabulary(g, index, *, compact=False):
+def vocabulary(g, index, *, compact=False, phrase=None, initial=True):
     """Bind content words to one observation, including on the first pass.
 
     The model chooses word order, tense, subject and phrasing. This cannot
     establish support (even a permutation of source words may be false).
     Keep arbitrary document text out of the grammar syntax.
     """
-    source = g.text.strip().rstrip(".")
+    source = (phrase or g.text).strip().rstrip(".")
     words = source.split()
     if not 1 <= len(words) <= 36 or not all(
         re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9'/%+.-]{0,38},?", w) for w in words
     ):
         return
+    if (
+        compact
+        and phrase is None
+        and getattr(g, "role", "observation") == "observation"
+    ):
+        # Punctuation and conjunctions are boundaries, not interchangeable
+        # content words. Keep the vocabulary of each list item local. An
+        # omitted qualifier or changed attachment still fails validation.
+        split = re.split(
+            r"(, including |, (?:and |or )?| (?:and|but|since|before|after) )", source
+        )
+        if 3 <= len(split) <= 15 and all(split[::2]):
+            spans = [
+                vocabulary(g, f"{index}s{i}", compact=True, phrase=part, initial=i == 0)
+                for i, part in enumerate(split[::2])
+            ]
+            if all(spans):
+                split[::2] = [span[0] for span in spans]
+                split[1::2] = [json.dumps(s) for s in split[1::2]]
+                return " ".join(split), "\n".join(span[1] for span in spans)
+    if compact and initial and has(r"^no ", source):
+        # The sentence opening already carries the negative.
+        words = words[1:]
     terms = set(words)
     terms.add(words[0][0].lower() + words[0][1:])
-    terms.update(PAST[w.lower()] for w in words if w.lower() in PAST)
+    verbs = history_verbs(g) or PAST
+    terms.update(verbs[w.lower()] for w in words if w.lower() in verbs)
     if has(r"^(?:says|reports) (?:he|she) ", source):
         terms.update("you your get got have had".split())
     if not compact:
@@ -206,8 +239,11 @@ def vocabulary(g, index, *, compact=False):
         terms.update("this symptom problem issue it had was".split())
         terms.update(re.findall(r"[a-zA-Z]+", g.subject.lower()))
     alternatives = " | ".join(json.dumps(t) for t in sorted(terms))
+    expr = f"term{index}"
+    if len(words) > 1 or phrase is None:
+        expr += f' (" " term{index}){{0,{len(words) + (1 if phrase else 7)}}}'
     return (
-        f'term{index} (" " term{index}){{0,{len(words) + 7}}}',
+        expr,
         f"term{index} ::= {alternatives}",
     )
 
@@ -229,6 +265,17 @@ def coordinate(a, b):
             for g in (a, b)
         )
     )
+
+
+def shared_subject(a, b):
+    """Two affirmative activities can share a subject, never a time modifier."""
+    for fact in (a, b):
+        if fact.text.split()[0].lower() not in history_verbs(fact) or has(
+            r"\b(?:is|has|says|denies|never|already|then|now|before|after|until|when|while|since|during)\b",
+            fact.text,
+        ):
+            return False
+    return True
 
 
 def generate(data, selector, items, *, anchored=False):
@@ -273,9 +320,13 @@ def generate(data, selector, items, *, anchored=False):
                 separate = (
                     line + r' "\n" ' + json.dumps(f"[{i + 1}] ") + f" fact{i + 1}"
                 )
+                continuation = f'", and " next{i + 1}'
+                if shared_subject(left, right):
+                    # Qwen chooses whether the same person is named twice.
+                    # Both predicates still have to stand on their own.
+                    continuation = f'({continuation} | " and " shared{i + 1})'
                 combined = (
-                    json.dumps(f"[{i},{i + 1}] ")
-                    + f' clause{i} ", and " next{i + 1} "."'
+                    json.dumps(f"[{i},{i + 1}] ") + f' clause{i} {continuation} "."'
                 )
                 line = f"({separate} | {combined})"
                 joined_rules.append((i + 1, sentence_rule(right, False)))
@@ -302,8 +353,6 @@ def generate(data, selector, items, *, anchored=False):
             len(g.text) + (64 if getattr(g, "role", "").startswith("status") else 24),
         )
         starter = sentence_rule(g, True)
-        if has(r"^\w+ing\b", g.text):
-            starter = '("You reported " | "You were " | "You noticed ")'
         if i < len(items) and getattr(items[i], "role", "").startswith("status"):
             # Keep the experience as subject, not the interval it happened in.
             starter = (
@@ -318,6 +367,9 @@ def generate(data, selector, items, *, anchored=False):
             for index, lower in joined_rules:
                 if index == i:
                     grammar += f"next{i} ::= {lower} {expr}\n"
+                    if shared_subject(items[i - 2], g):
+                        verb = history_verbs(g)[g.text.split()[0].lower()]
+                        grammar += f"shared{i} ::= {json.dumps(verb + ' ')} {expr}\n"
         else:
             grammar += f'fact{i} ::= {starter} word{{2,{limit}}} "."\n'
     # A bare "." followed by any digit also admits numbered lists in a
@@ -362,8 +414,8 @@ def generate(data, selector, items, *, anchored=False):
             if joined_rules
             else ""
         )
-        + "Use the question for focus only. Each numbered sentence draws from "
-        "its own observation. Keep the recorded order of details and all parts "
+        + "Answer the person directly. Use the question for focus only. Each numbered sentence draws from "
+        "its own observation. Keep time spans attached to their events. Keep the recorded order of details and all parts "
         "of each statement. Preserve reported speech. For linked updates, "
         "describe what happened to the preceding issue. Visit numbers are "
         "only for ordering. The screen already shows dates.\n"

@@ -1185,10 +1185,13 @@ def respond(data, selector, path):
             turns = live_turns(data.history, data.prior_sources, pool)
             trace = recall(q, turns, rows, reply)
             if not trace:
+                from .conversation import linked_difference
                 from .panels import panel_answer
 
-                relation = panel_answer(q, turns, rows, reply) or relate(
-                    data, selector, turns, pool, rows, reply
+                relation = (
+                    panel_answer(q, turns, rows, reply)
+                    or linked_difference(q, turns, reply, selector)
+                    or relate(data, selector, turns, pool, rows, reply)
                 )
             if (
                 not trace
